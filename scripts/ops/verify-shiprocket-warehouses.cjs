@@ -1,0 +1,30 @@
+// Read-only audit: compare every saved seller warehouse with the live Shiprocket list.
+const assert=require('node:assert/strict'),path=require('node:path')
+const backend=process.env.CHOICEMEE_STAGED_BACKEND||path.resolve(__dirname,'../../apps/backend')
+const load=name=>require(path.join(backend,`dist/${name}`))
+const {pool}=load('models/client')
+const {getShiprocketService,shiprocketBookingLockPool}=load('models/services/shiprocketIntegration.service')
+const {shiprocketWarehousePool,shiprocketWarehouseStatus}=load('models/services/shiprocketWarehouse.service')
+const {buildShiprocketWarehousePayload,matchShiprocketPickup,shiprocketPickupRows}=load('models/services/couriers/shiprocketWarehousePayload')
+;(async()=>{
+  const service=await getShiprocketService()
+  const remote=shiprocketPickupRows(await service.invoke('pickup-addresses-get-all-pickup-locations'))
+  const {rows}=await pool.query(`SELECT p.id AS warehouse_id,p."userId" AS seller_id,a.*,u.email AS owner_email
+    FROM pickup_addresses p JOIN addresses a ON a.id=p."addressId" AND a."userId"=p."userId" JOIN users u ON u.id=p."userId"`)
+  const {rows:[total]}=await pool.query('SELECT count(*)::int AS count FROM pickup_addresses')
+  assert.equal(rows.length,total.count,'warehouse ownership inconsistency')
+  const names=new Set(),ids=new Set()
+  for(const row of rows){
+    const payload=buildShiprocketWarehousePayload(row.seller_id,row.warehouse_id,row,row.owner_email)
+    const matches=remote.filter(location=>location.pickup_location===payload.pickup_location)
+    assert.equal(matches.length,1,`expected one remote location for warehouse ${row.warehouse_id}`)
+    assert.ok(matchShiprocketPickup(payload,matches[0]),`remote fields differ for warehouse ${row.warehouse_id}`)
+    assert.ok(!names.has(payload.pickup_location),'duplicate canonical name');names.add(payload.pickup_location)
+    assert.ok(!ids.has(String(matches[0].id)),'remote ID shared between seller warehouses');ids.add(String(matches[0].id))
+  }
+  const status=await shiprocketWarehouseStatus()
+  assert.equal(status.total,rows.length);assert.equal(status.counts.confirmed||0,rows.length)
+  console.log('PASS',JSON.stringify({warehouses:rows.length,sellers:new Set(rows.map(row=>row.seller_id)).size,confirmed:status.counts.confirmed,remoteTotal:remote.length,uniquePickupNames:names.size,uniquePickupIds:ids.size}))
+  console.log('PASS all saved warehouse contacts/addresses match live carrier data; no orders or AWBs created')
+})().then(()=>finish(0)).catch(error=>{console.error('FAIL',error instanceof assert.AssertionError?error.message:'Warehouse audit unavailable.');finish(1)})
+function finish(code){void pool.end();void shiprocketBookingLockPool.end();void shiprocketWarehousePool.end();setTimeout(()=>process.exit(code),250)}
