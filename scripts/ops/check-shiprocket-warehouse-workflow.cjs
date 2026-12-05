@@ -54,7 +54,9 @@ for(const mod of carriers)for(const value of Object.values(mod))if(typeof value=
   assert.equal(await warehouse.resolveShiprocketBookingPickup(carrier,{pickup_location_id:id},seller,'seller@example.test'),legacy.pickup_location)
   bookingAddress={...address,contactPhone:'9123456789'}
   await assert.rejects(warehouse.resolveShiprocketBookingPickup(carrier,{pickup_location_id:id},seller,'seller@example.test'),error=>error.statusCode===409)
-  console.log('PASS real-name migration preserves a matching working legacy pickup; edited address/contact never falls back to an old origin (offline)')
+  bookingAddress={...address,latitude:'28.6',longitude:'77.2'}
+  await assert.rejects(warehouse.resolveShiprocketBookingPickup(carrier,{pickup_location_id:id},seller,'seller@example.test'),error=>error.statusCode===409)
+  console.log('PASS real-name migration preserves a matching working legacy pickup; edited address/contact/GPS never falls back to an old origin (offline)')
 })().then(()=>finish(0)).catch(error=>{console.error(error);finish(1)})
 function finish(code){
   client.db=original.db;client.pool.query=original.query;warehouse.scheduleShiprocketWarehouseSync=original.schedule

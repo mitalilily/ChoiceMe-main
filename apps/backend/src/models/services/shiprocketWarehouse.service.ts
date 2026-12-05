@@ -154,7 +154,7 @@ export async function resolveShiprocketBookingPickup(service: ShiprocketApiServi
       // old location after an address/contact edit: every saved physical field must still match.
       const legacy = buildShiprocketWarehousePayload(seller, row.warehouse_id, row, row.owner_email, true)
       const old = remote.find(location => location.pickup_location === legacy.pickup_location)
-      if (old && matchShiprocketPickup(legacy, old)) {
+      if (old && matchShiprocketPickup({ ...legacy, ...(payload.lat == null ? {} : { lat: payload.lat, long: payload.long }) }, old)) {
         console.warn('[Shiprocket] Real-name registration needs review; retaining verified legacy pickup for this booking.', { warehouseId: row.warehouse_id })
         return legacy.pickup_location
       }
@@ -171,7 +171,7 @@ export async function resolveShiprocketBookingPickup(service: ShiprocketApiServi
     } catch (error) {
       const legacy = buildShiprocketWarehousePayload(seller, 'adhoc', params.pickup || {}, email, true)
       const old = remote.find(location => location.pickup_location === legacy.pickup_location)
-      if (old && matchShiprocketPickup(legacy, old)) return legacy.pickup_location
+      if (old && matchShiprocketPickup({ ...legacy, ...(payload.lat == null ? {} : { lat: payload.lat, long: payload.long }) }, old)) return legacy.pickup_location
       throw error
     }
   })
