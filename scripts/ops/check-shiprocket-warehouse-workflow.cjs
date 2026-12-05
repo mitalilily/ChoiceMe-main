@@ -34,20 +34,27 @@ for(const mod of carriers)for(const value of Object.values(mod))if(typeof value=
   warehouse.scheduleShiprocketWarehouseSync=original.schedule
   const {buildShiprocketWarehousePayload}=load('models/services/couriers/shiprocketWarehousePayload')
   const payload=buildShiprocketWarehousePayload(seller,id,address,'seller@example.test')
-  let carrierReads=0
+  let carrierReads=0,bookingAddress=address,carrierRows=[{...payload,id:123}]
   const carrier={config:{token:'mock-only'},invoke:async operation=>{
     assert.equal(operation,'pickup-addresses-get-all-pickup-locations');carrierReads++
-    return {data:{shipping_address:[{...payload,id:123}]}}
+    return {data:{shipping_address:carrierRows}}
   }}
   client.pool.query=async(sql,args)=>{
+    if(sql.startsWith('SELECT p.id FROM pickup_addresses')||sql.startsWith('SELECT warehouse_id FROM choicemee_shiprocket_warehouses'))return {rows:[]}
     assert.ok(sql.includes('p."userId"=$1'),'seller scope is required')
-    return {rows:args[0]===seller?[{...address,warehouse_id:id,seller_id:seller,owner_email:'seller@example.test'}]:[]}
+    return {rows:args[0]===seller?[{...bookingAddress,warehouse_id:id,seller_id:seller,owner_email:'seller@example.test'}]:[]}
   }
   assert.equal(await warehouse.resolveShiprocketBookingPickup(carrier,{pickup_location_id:id,pickup:{phone:'000',address:'untrusted stale JSON'}},seller,'different@example.test'),payload.pickup_location)
   await assert.rejects(warehouse.resolveShiprocketBookingPickup(carrier,{pickup_location_id:id},'44444444-4444-4444-8444-444444444444','other@example.test'),error=>error.statusCode===404)
   await assert.rejects(warehouse.resolveShiprocketBookingPickup(carrier,{pickup_location_id:'duplicate nickname'},seller,'seller@example.test'),error=>error.statusCode===400)
   assert.equal(carrierReads,1)
   console.log('PASS booking uses saved warehouse contact, isolates sellers and reuses remote version without blocking on bulk-sync lock (offline)')
+  const legacy=buildShiprocketWarehousePayload(seller,id,address,'seller@example.test',true)
+  carrierRows=[{...payload,id:123,address:'Wrong address'},{...legacy,id:456}]
+  assert.equal(await warehouse.resolveShiprocketBookingPickup(carrier,{pickup_location_id:id},seller,'seller@example.test'),legacy.pickup_location)
+  bookingAddress={...address,contactPhone:'9123456789'}
+  await assert.rejects(warehouse.resolveShiprocketBookingPickup(carrier,{pickup_location_id:id},seller,'seller@example.test'),error=>error.statusCode===409)
+  console.log('PASS real-name migration preserves a matching working legacy pickup; edited address/contact never falls back to an old origin (offline)')
 })().then(()=>finish(0)).catch(error=>{console.error(error);finish(1)})
 function finish(code){
   client.db=original.db;client.pool.query=original.query;warehouse.scheduleShiprocketWarehouseSync=original.schedule

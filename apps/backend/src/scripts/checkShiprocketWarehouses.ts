@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { buildShiprocketWarehousePayload, confirmedShiprocketPickup, matchShiprocketPickup, shiprocketPickupRows } from '../models/services/couriers/shiprocketWarehousePayload'
+import { buildShiprocketWarehousePayload, confirmedShiprocketPickup, matchShiprocketPickup, shiprocketPickupRows, shiprocketWarehouseReference } from '../models/services/couriers/shiprocketWarehousePayload'
 import { ShiprocketApiService, ShiprocketError, shiprocketAccountKey } from '../models/services/couriers/shiprocketApi.service'
 import { ensureShiprocketWarehouseRegistration } from '../models/services/shiprocketWarehouse.service'
 import { pool } from '../models/client'
@@ -8,7 +8,7 @@ import { shiprocketBookingLockPool } from '../models/services/shiprocketIntegrat
 let checks = 0
 const check = async (name: string, run: () => any) => { await run(); console.log(`PASS ${name}`); checks++ }
 const seller = '11111111-1111-4111-8111-111111111111', warehouse = '22222222-2222-4222-8222-222222222222'
-const source = { contactName: 'Real Contact', contactPhone: '+91 98765 43210', addressLine1: 'Shop 1', addressLine2: 'Real Street', landmark: 'Near Park', city: 'Delhi', state: 'Delhi', pincode: '110004', country: 'India' }
+const source = { addressNickname: 'Real Warehouse', contactName: 'Real Contact', contactPhone: '+91 98765 43210', addressLine1: 'Shop 1', addressLine2: 'Real Street', landmark: 'Near Park', city: 'Delhi', state: 'Delhi', pincode: '110004', country: 'India' }
 const payload = buildShiprocketWarehousePayload(seller, warehouse, source, 'seller@example.test')
 const remoteRow = (id = '123') => ({ ...payload, id })
 const journal = new Map<string, any>()
@@ -23,7 +23,7 @@ const storage: any = { query: async (sql: string, args: any[]) => {
   if (sql.startsWith('SELECT payload_hash')) return { rows: [journal.get(key)] }
   if (sql.startsWith('UPDATE choicemee_shiprocket_operations SET state=')) {
     // Existing shiprocketStep update and GET reconciliation have different parameter layouts.
-    const entry = journal.get(sql.includes("step='pickup-address-v2'") ? `${args[0]}:${args[1]}:pickup-address-v2` : key)
+    const entry = journal.get(sql.includes("step='pickup-address-real-name-v1'") ? `${args[0]}:${args[1]}:pickup-address-real-name-v1` : key)
     if (entry) { entry.state = sql.includes("state='confirmed'") ? 'confirmed' : 'uncertain'; entry.result = args[3] }
   }
   if (sql.startsWith('DELETE FROM choicemee_shiprocket_operations')) journal.delete(key)
@@ -34,21 +34,39 @@ async function main() {
   await check('uses real combined street, normalized mobile and owner email fallback', () => {
     assert.equal(payload.address, 'Shop 1, Real Street, Near Park')
     assert.equal(payload.phone, '9876543210'); assert.equal(payload.email, 'seller@example.test')
-    assert.match(payload.pickup_location, /^CM[a-f0-9]{30}$/)
+    assert.equal(payload.pickup_location, 'Real Warehouse')
   })
   await check('warehouse-specific contact/email wins over account details', () => {
     const p = buildShiprocketWarehousePayload(seller, warehouse, { ...source, contactEmail: 'warehouse@example.test' }, 'owner@example.test')
     assert.equal(p.email, 'warehouse@example.test'); assert.equal(p.name, source.contactName)
   })
+  await check('numeric contact-name placeholders fall back only to the real saved warehouse name', () => {
+    const p = buildShiprocketWarehousePayload(seller, warehouse, { ...source, contactName: '9876543210' }, 'seller@example.test')
+    assert.equal(p.name, 'Real Warehouse')
+    assert.equal(buildShiprocketWarehousePayload(seller, warehouse, { ...source, contactName: '9876543210' }, 'seller@example.test', true).name, '9876543210')
+  })
   await check('same address stable across timestamps, flags, scheduling and harmless whitespace', () => {
     const other = buildShiprocketWarehousePayload(seller, warehouse, { ...source, contactPhone: '9876543210', updatedAt: new Date(), isPrimary: false, pickup_date: '2030-01-01', city: '  Delhi ' }, ' SELLER@EXAMPLE.TEST ')
     assert.deepEqual(other, payload)
   })
-  await check('edits create new version; separate seller/warehouse never shares identity', () => {
+  await check('real name stays unchanged; private version keys isolate edits, sellers and warehouses', () => {
     const edited = buildShiprocketWarehousePayload(seller, warehouse, { ...source, contactPhone: '9123456789' }, 'seller@example.test')
-    assert.notEqual(edited.pickup_location, payload.pickup_location)
-    assert.notEqual(buildShiprocketWarehousePayload('other-seller', warehouse, source, 'seller@example.test').pickup_location, payload.pickup_location)
-    assert.notEqual(buildShiprocketWarehousePayload(seller, 'other-warehouse', source, 'seller@example.test').pickup_location, payload.pickup_location)
+    assert.equal(edited.pickup_location, payload.pickup_location)
+    assert.notEqual(shiprocketWarehouseReference(seller, warehouse, edited), shiprocketWarehouseReference(seller, warehouse, payload))
+    assert.notEqual(shiprocketWarehouseReference('other-seller', warehouse, payload), shiprocketWarehouseReference(seller, warehouse, payload))
+    assert.notEqual(shiprocketWarehouseReference(seller, 'other-warehouse', payload), shiprocketWarehouseReference(seller, warehouse, payload))
+    assert.match(buildShiprocketWarehousePayload(seller, warehouse, source, 'seller@example.test', true).pickup_location, /^CM[a-f0-9]{30}$/)
+  })
+  await check('real names are never suffixed, shortened or stripped of punctuation', () => {
+    assert.equal(buildShiprocketWarehousePayload(seller, warehouse, { ...source, addressNickname: "Falak's Closet" }, 'seller@example.test').pickup_location, "Falak's Closet")
+    assert.throws(() => buildShiprocketWarehousePayload(seller, warehouse, { ...source, addressNickname: 'X'.repeat(37) }, 'seller@example.test'), (e: any) => e.statusCode === 422)
+  })
+  await check('only genuine supplied coordinate pairs are sent and verified', () => {
+    const geo = buildShiprocketWarehousePayload(seller, warehouse, { ...source, latitude: '28.6', longitude: '77.2' }, 'seller@example.test')
+    assert.equal(geo.lat, 28.6); assert.equal(geo.long, 77.2)
+    assert.equal(matchShiprocketPickup(geo, { ...geo, id: 123 }), true)
+    assert.equal(matchShiprocketPickup(geo, { ...geo, id: 123, lat: 0 }), false)
+    assert.equal('lat' in buildShiprocketWarehousePayload(seller, warehouse, { ...source, latitude: '0', longitude: '0' }, 'seller@example.test'), false)
   })
   await check('Unicode street is split at 80 characters without truncation or broken surrogate pairs', () => {
     const street = '🏠'.repeat(90)
@@ -56,7 +74,7 @@ async function main() {
     assert.equal(Array.from(p.address).length, 80); assert.equal(p.address + p.address_2, street)
   })
   await check('invalid details rejected before transport without fabricating data', () => {
-    for (const delta of [{ contactPhone: '123' }, { pincode: '000000' }, { contactName: '' }, { city: '' }, { country: 'USA' }, { addressLine1: 'A', addressLine2: '', landmark: '' }]) {
+    for (const delta of [{ contactPhone: '123' }, { pincode: '000000' }, { contactName: '', addressNickname: '' }, { city: '' }, { country: 'USA' }, { addressLine1: 'A', addressLine2: '', landmark: '' }]) {
       assert.throws(() => buildShiprocketWarehousePayload(seller, warehouse, { ...source, ...delta }, 'seller@example.test'), (e: any) => e.statusCode === 422)
     }
     assert.throws(() => buildShiprocketWarehousePayload(seller, warehouse, source, ''), (e: any) => e.statusCode === 422)
@@ -87,6 +105,13 @@ async function main() {
   })
   await check('mismatched existing carrier location blocks mutation/booking', async () => {
     await assert.rejects(ensure([{ ...remoteRow(), address: 'Different address' }]), (e: any) => e.statusCode === 409)
+    assert.equal(posts, 1)
+  })
+  await check('duplicate real names or another warehouse mapping never reuse a carrier address', async () => {
+    for (const fragment of ['SELECT p.id FROM pickup_addresses', 'SELECT warehouse_id FROM choicemee_shiprocket_warehouses']) {
+      const colliding = { query: async (sql: string, args: any[]) => sql.includes(fragment) ? { rows: [{ warehouse_id: 'other' }] } : storage.query(sql, args) }
+      await assert.rejects(ensureShiprocketWarehouseRegistration(service, colliding, account, seller, warehouse, warehouse, payload, remote), (e: any) => e.statusCode === 409)
+    }
     assert.equal(posts, 1)
   })
   await check('timeout is never automatically retried; GET reconciliation recovers lost response', async () => {

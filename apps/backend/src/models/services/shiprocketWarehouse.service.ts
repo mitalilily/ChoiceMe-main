@@ -2,7 +2,7 @@ import { createHash } from 'crypto'
 import { Pool } from 'pg'
 import { pool } from '../client'
 import { ShiprocketApiService, ShiprocketError, shiprocketAccountKey } from './couriers/shiprocketApi.service'
-import { buildShiprocketWarehousePayload, confirmedShiprocketPickup, matchShiprocketPickup, shiprocketPickupRows, ShiprocketPickupPayload } from './couriers/shiprocketWarehousePayload'
+import { buildShiprocketWarehousePayload, confirmedShiprocketPickup, matchShiprocketPickup, shiprocketPickupRows, shiprocketWarehouseReference, ShiprocketPickupPayload } from './couriers/shiprocketWarehousePayload'
 
 const warehouseSelect = `SELECT p.id AS warehouse_id,p."userId" AS seller_id,a.*,u.email AS owner_email
  FROM pickup_addresses p JOIN addresses a ON a.id=p."addressId" AND a."userId"=p."userId"
@@ -43,22 +43,38 @@ async function saveState(storage: any, account: string, seller: string, key: str
     [account, key, seller, warehouse, hash, name, state, remoteId, error])
 }
 
+async function assertPickupNameOwnership(storage: any, account: string, seller: string, warehouse: string | null,
+  payload: ShiprocketPickupPayload, existing?: any) {
+  const { rows: collisions } = await storage.query(`SELECT p.id FROM pickup_addresses p JOIN addresses a ON a.id=p."addressId"
+    WHERE lower(regexp_replace(trim(a."addressNickname"),'\\s+',' ','g'))=lower($1) AND p.id::text<>$2 LIMIT 1`, [payload.pickup_location, warehouse || ''])
+  if (collisions.length) throw new ShiprocketError('Another saved warehouse has the same real name. Choose distinct real warehouse names; generated suffixes are disabled.', 409)
+  if (existing) {
+    const { rows: owners } = await storage.query(`SELECT warehouse_id FROM choicemee_shiprocket_warehouses
+      WHERE account_key=$1 AND remote_id=$2 AND (user_id<>$3 OR (warehouse_id IS NOT NULL AND warehouse_id::text<>$4)) LIMIT 1`,
+      [account, String(existing.id), seller, warehouse || ''])
+    if (owners.length) throw new ShiprocketError('This carrier pickup is mapped to a different warehouse. Administrator reconciliation is required.', 409)
+  }
+}
+
 /** Caller holds the account-wide lock; successful remote creations are added to this batch's snapshot. */
 export async function ensureShiprocketWarehouseRegistration(service: ShiprocketApiService, storage: any, account: string,
   seller: string, key: string, warehouse: string | null, payload: ShiprocketPickupPayload, remote: any[]) {
   const hash = payloadHash(payload)
+  const reference = shiprocketWarehouseReference(seller, key, payload)
   try {
-    const existing = remote.find(row => row.pickup_location === payload.pickup_location)
+    // Names are account-wide. Never mix two sellers/warehouses just because their real names match.
+    const existing = remote.find(row => String(row.pickup_location).toLowerCase() === payload.pickup_location.toLowerCase())
+    await assertPickupNameOwnership(storage, account, seller, warehouse, payload, existing)
     let result: { remote_id: string; pickup_location: string }, created = false
     if (existing) {
       if (!matchShiprocketPickup(payload, existing)) throw new ShiprocketError('Saved carrier pickup details do not match this warehouse. Administrator reconciliation is required.', 409)
       result = { remote_id: String(existing.id), pickup_location: payload.pickup_location }
       // An earlier response may have been lost. A matching carrier read safely reconciles it.
       await storage.query(`UPDATE choicemee_shiprocket_operations SET state='confirmed',result=$4,updated_at=now()
-        WHERE account_key=$1 AND reference=$2 AND step='pickup-address-v2' AND payload_hash=$3`, [account, payload.pickup_location, hash, result])
+        WHERE account_key=$1 AND reference=$2 AND step='pickup-address-real-name-v1' AND payload_hash=$3`, [account, reference, hash, result])
     } else {
       const { shiprocketStep } = await import('./shiprocketIntegration.service')
-      result = await shiprocketStep(service, payload.pickup_location, 'pickup-address-v2', payload,
+      result = await shiprocketStep(service, reference, 'pickup-address-real-name-v1', payload,
         () => service.invoke('pickup-addresses-add-a-new-pickup-location', { body: payload }),
         response => confirmedShiprocketPickup(payload, response), storage)
       // A confirmed journal alone is insufficient if someone removed/renamed the carrier location.
@@ -125,18 +141,39 @@ export async function resolveShiprocketBookingPickup(service: ShiprocketApiServi
     const remote = shiprocketPickupRows(await service.invoke('pickup-addresses-get-all-pickup-locations'))
     const existing = remote.find(location => location.pickup_location === payload.pickup_location)
     // Already-registered booking reads must not queue behind an account-wide backfill.
-    if (existing) {
-      if (!matchShiprocketPickup(payload, existing)) throw new ShiprocketError('Saved carrier pickup details do not match this warehouse. Administrator reconciliation is required.', 409)
-      return payload.pickup_location
+    try {
+      if (existing) {
+        if (!matchShiprocketPickup(payload, existing)) throw new ShiprocketError('Saved carrier pickup details do not match this warehouse. Administrator reconciliation is required.', 409)
+        await assertPickupNameOwnership(pool, shiprocketAccountKey(service.config), seller, row.warehouse_id, payload, existing)
+        return payload.pickup_location
+      }
+      return (await syncShiprocketWarehouse(row.warehouse_id, seller, shiprocketAccountKey(service.config))).pickup_location
     }
-    return (await syncShiprocketWarehouse(row.warehouse_id, seller, shiprocketAccountKey(service.config))).pickup_location
+    catch (error) {
+      // A name-only migration must not break an already working address. Never use an
+      // old location after an address/contact edit: every saved physical field must still match.
+      const legacy = buildShiprocketWarehousePayload(seller, row.warehouse_id, row, row.owner_email, true)
+      const old = remote.find(location => location.pickup_location === legacy.pickup_location)
+      if (old && matchShiprocketPickup(legacy, old)) {
+        console.warn('[Shiprocket] Real-name registration needs review; retaining verified legacy pickup for this booking.', { warehouseId: row.warehouse_id })
+        return legacy.pickup_location
+      }
+      throw error
+    }
   }
   // External API callers can supply an address without saving a warehouse first.
   const payload = buildShiprocketWarehousePayload(seller, 'adhoc', params.pickup || {}, email)
   return withWarehouseAccount(async (lockedService, storage, account) => {
     if (shiprocketAccountKey(service.config) !== account) throw new ShiprocketError('Carrier credentials changed. Please retry.', 409)
-    return (await ensureShiprocketWarehouseRegistration(lockedService, storage, account, seller, `adhoc:${payload.pickup_location}`, null,
-      payload, shiprocketPickupRows(await lockedService.invoke('pickup-addresses-get-all-pickup-locations')))).pickup_location
+    const remote = shiprocketPickupRows(await lockedService.invoke('pickup-addresses-get-all-pickup-locations'))
+    try {
+      return (await ensureShiprocketWarehouseRegistration(lockedService, storage, account, seller, `adhoc:${shiprocketWarehouseReference(seller, 'adhoc', payload)}`, null, payload, remote)).pickup_location
+    } catch (error) {
+      const legacy = buildShiprocketWarehousePayload(seller, 'adhoc', params.pickup || {}, email, true)
+      const old = remote.find(location => location.pickup_location === legacy.pickup_location)
+      if (old && matchShiprocketPickup(legacy, old)) return legacy.pickup_location
+      throw error
+    }
   })
 }
 
@@ -149,6 +186,8 @@ export async function syncAllShiprocketWarehouses(limit = 20) {
       const { rows } = await storage.query(`${warehouseSelect} ORDER BY p.id`)
       const { rows: states } = await storage.query('SELECT * FROM choicemee_shiprocket_warehouses WHERE account_key=$1', [account])
       const stateMap = new Map(states.map((row: any) => [row.warehouse_key, row]))
+      const nameCounts = new Map<string, number>()
+      for (const row of rows) { const name = String(row.addressNickname || '').replace(/\s+/g, ' ').trim().toLowerCase(); nameCounts.set(name, (nameCounts.get(name) || 0) + 1) }
       const report = { total: rows.length, processed: 0, created: 0, existing: 0, confirmed: 0, failed: 0, invalid: 0, deferred: 0 }
       // One snapshot per batch, refreshed after each successful write. Never retry a timed-out POST.
       const remote = shiprocketPickupRows(await service.invoke('pickup-addresses-get-all-pickup-locations'))
@@ -157,7 +196,7 @@ export async function syncAllShiprocketWarehouses(limit = 20) {
         let hash = '', payload: ShiprocketPickupPayload | undefined
         try { payload = buildShiprocketWarehousePayload(row.seller_id, row.warehouse_id, row, row.owner_email); hash = payloadHash(payload) }
         catch { hash = payloadHash(row) }
-        if (previous?.payload_hash === hash && previous.state === 'confirmed' &&
+        if (previous?.payload_hash === hash && previous.state === 'confirmed' && (nameCounts.get(payload?.pickup_location.toLowerCase() || '') || 0) < 2 &&
           payload && remote.some(r => String(r.id) === previous.remote_id && matchShiprocketPickup(payload!, r))) { report.confirmed++; continue }
         if (previous?.payload_hash === hash && (previous.state === 'invalid' || new Date(previous.next_attempt_at).getTime() > Date.now())) { report.deferred++; continue }
         if (report.processed >= Math.max(1, Math.min(500, limit))) { report.deferred++; continue }
