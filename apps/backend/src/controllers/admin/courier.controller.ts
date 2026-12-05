@@ -285,13 +285,22 @@ const getShadowfaxCatalogRows = async (filters: { search?: unknown; serviceProvi
     shipping_mode: 'surface', shippingMode: 'Surface',
   }))
 }
+const getShiprocketCatalogRows = async (filters: { search?: unknown; serviceProvider?: unknown; businessType?: unknown } = {}) => {
+  const provider = String(filters.serviceProvider || '').trim().toLowerCase()
+  if ((provider && provider !== 'shiprocket') || String(filters.businessType || '').toLowerCase() === 'b2b') return []
+  const rows = await db.select().from(couriers).where(eq(couriers.serviceProvider,'shiprocket'))
+  const search = String(filters.search || '').trim().toLowerCase()
+  return rows.filter(row=>!search || `${row.id} ${row.name}`.toLowerCase().includes(search)).map(row=>({ ...row,
+    displayName:`${row.name} (Shiprocket)`, service_provider:'shiprocket',
+    mode:/air|express/i.test(row.name)?'air':'surface', shipping_mode:/air|express/i.test(row.name)?'air':'surface' }))
+}
 
 export const getAllCouriersController = async (req: Request, res: Response) => {
   try {
     const courierList = await getCanonicalDelhiveryCouriers()
     const shadowfax = await getShadowfaxCatalogRows()
 
-    res.json({ success: true, data: [...courierList, ...shadowfax] })
+    res.json({ success: true, data: [...courierList, ...shadowfax, ...await getShiprocketCatalogRows()] })
   } catch (err) {
     console.error(err)
     res.status(500).json({ success: false })
@@ -309,7 +318,7 @@ export const getAllCouriersListController = async (req: Request, res: Response) 
     })
     const shadowfax = await getShadowfaxCatalogRows({ search, serviceProvider, businessType })
 
-    res.json({ success: true, data: [...courierList, ...shadowfax] })
+    res.json({ success: true, data: [...courierList, ...shadowfax, ...await getShiprocketCatalogRows({ search, serviceProvider, businessType })] })
   } catch (err) {
     console.error(err)
     res.status(500).json({ success: false, message: 'Failed to fetch couriers' })
@@ -361,6 +370,7 @@ export const updateCourierStatusController = async (req: Request, res: Response)
     }
 
     const normalizedServiceProvider = normalizeServiceProviderKey(serviceProvider)
+    if (normalizedServiceProvider === 'shiprocket' && businessType?.some((type:string)=>type!=='b2c')) return res.status(400).json({success:false,message:'Shiprocket catalog couriers support B2C only.'})
     if (normalizedServiceProvider === 'shadowfax' && (Number(id) !== 101 || businessType?.some((type: string) => type !== 'b2c'))) {
       return res.status(400).json({ success: false, message: 'Shadowfax supports B2C only and uses courier ID 101.' })
     }

@@ -76,11 +76,15 @@ node -e "const {ensureLabelNoteColumns}=require('./dist/models/migrations/ensure
 if [ -f "$STAGE/backend/migration_add_shadowfax.sql" ]; then
   node -e "const fs=require('fs');const {pool}=require('./dist/models/client');pool.query(fs.readFileSync('./migration_add_shadowfax.sql','utf8')).then(()=>pool.end()).then(()=>process.exit(0)).catch(()=>{console.error('Shadowfax additive migration failed');process.exit(1)})"
 fi
+if [ -f "$STAGE/backend/migration_add_shiprocket.sql" ]; then
+  node -e "const fs=require('fs');const {pool}=require('./dist/models/client');pool.query(fs.readFileSync('./migration_add_shiprocket.sql','utf8')).then(()=>{void pool.end();setTimeout(()=>process.exit(0),250)}).catch(()=>{console.error('Shiprocket additive migration failed');process.exit(1)})"
+fi
 pm2 start "$SOURCE/scripts/deploy/candidate-api.cjs" --name choicemee-candidate --time --kill-timeout 240000
 wait_health 5013
 
 # An authenticated read check must pass against the candidate before routing traffic.
 BASE_URL=http://127.0.0.1:5013 node "$SOURCE/scripts/ops/verify-shipping-release.cjs"
+if [ -f "$STAGE/backend/migration_add_shiprocket.sql" ]; then BASE_URL=http://127.0.0.1:5013 node "$SOURCE/scripts/ops/verify-shiprocket-release.cjs"; fi
 if [ -f "$STAGE/backend/migration_add_shadowfax.sql" ]; then
   BASE_URL=http://127.0.0.1:5013 node "$SOURCE/scripts/ops/verify-shadowfax-release.cjs"
   node "$SOURCE/scripts/ops/verify-shadowfax-rates.cjs"
@@ -109,6 +113,7 @@ rsync -a --delete "$STAGE/backend/dist/" "$SOURCE/apps/backend/dist/"
 pm2 restart choicemee-api
 wait_health 5012
 BASE_URL=http://127.0.0.1:5012 node "$SOURCE/scripts/ops/verify-shipping-release.cjs"
+if [ -f "$STAGE/backend/migration_add_shiprocket.sql" ]; then BASE_URL=http://127.0.0.1:5012 node "$SOURCE/scripts/ops/verify-shiprocket-release.cjs"; fi
 if [ -f "$STAGE/backend/migration_add_shadowfax.sql" ]; then
   BASE_URL=http://127.0.0.1:5012 node "$SOURCE/scripts/ops/verify-shadowfax-release.cjs"
 fi

@@ -112,6 +112,7 @@ const getDeliveryOneDisplayName = (courier: CourierLike) => {
 }
 
 export const getCourierDisplayName = (courier: CourierLike, fallback = 'Unknown Courier') => {
+  if (courier && typeof courier !== 'string' && (courier.serviceProvider || courier.service_provider || courier.integration_type) === 'shiprocket') return `${courier.name || courier.courier_name || fallback} (Shiprocket)`
   const values = getCourierValues(courier)
   if (values.some(isDeliveryOneValue)) return getDeliveryOneDisplayName(courier)
   if (typeof courier === 'string') return courier || fallback

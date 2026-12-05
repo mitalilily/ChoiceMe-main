@@ -2,6 +2,7 @@ import React from 'react'
 import { ChakraProvider } from '@chakra-ui/react'
 import { renderToStaticMarkup } from 'react-dom/server.node'
 import CourierCredentials from './CourierCredentials'
+jest.mock('./ShiprocketCard', () => () => null)
 
 jest.mock('hooks/useCouriers', () => ({
   useCourierCredentials: () => ({ data: { shadowfax: { hasApiToken: true, environment: 'production' } } }),

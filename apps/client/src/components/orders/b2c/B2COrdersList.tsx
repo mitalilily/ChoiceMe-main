@@ -51,6 +51,7 @@ import {
   useSyncB2CTracking,
 } from '../../../hooks/Orders/useOrders'
 import { usePickupAddresses } from '../../../hooks/Pickup/usePickupAddresses'
+import { useAllCouriersWithDetails } from '../../../hooks/Integrations/useCouriers'
 import { usePresignedDownloadMutation } from '../../../hooks/Uploads/usePresignedDownloadUrls'
 import { useKycVerification } from '../../../hooks/User/useKycVerification'
 import type { B2COrder } from '../../../types/generic.types'
@@ -260,6 +261,7 @@ const shippingStatusMap: Record<string, string> = {
 }
 
 const B2COrdersList = () => {
+  const { data: courierCatalog = [] } = useAllCouriersWithDetails()
   const theme = useTheme()
   const location = useLocation()
   const navigate = useNavigate()
@@ -420,7 +422,7 @@ const B2COrdersList = () => {
       return
     }
     const providerKey = getB2CManifestProvider(order)
-    const shouldRequestPickupFirst = ['deliveryone', 'delhivery'].includes(providerKey)
+    const shouldRequestPickupFirst = ['deliveryone', 'delhivery', 'shiprocket'].includes(providerKey)
     if (shouldRequestPickupFirst && !order.id) {
       const message = `Pickup cannot be scheduled for ${order.order_number} because the order identifier is missing.`
       setBulkFeedback({
@@ -1123,7 +1125,7 @@ const B2COrdersList = () => {
       name: 'courier',
       label: 'Courier',
       type: 'select',
-      options: B2C_COURIER_FILTER_OPTIONS_BY_NAME,
+      options: [...B2C_COURIER_FILTER_OPTIONS_BY_NAME, ...(courierCatalog || []).filter((c:any) => c.serviceProvider === 'shiprocket').map((c:any) => ({ label: `${c.name} (Shiprocket)`, value: c.name }))],
       isAdvanced: true,
     },
     {
@@ -1214,7 +1216,7 @@ const B2COrdersList = () => {
   }
 
   const isPickupRequestOrder = (row: B2COrder) =>
-    ['deliveryone', 'delhivery'].includes(getB2CManifestProvider(row))
+    ['deliveryone', 'delhivery', 'shiprocket'].includes(getB2CManifestProvider(row))
 
   const isCourierSelectionPending = (row: B2COrder) => {
     return isB2CPreShipmentDraft(row)

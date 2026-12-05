@@ -19,7 +19,7 @@ const B2C_CANCELLABLE_STATUSES = new Set([
   'pickup_initiated',
   'manifest_generated',
 ])
-const B2C_CANCELLABLE_PROVIDERS = new Set(['delhivery', 'deliveryone'])
+const B2C_CANCELLABLE_PROVIDERS = new Set(['delhivery', 'deliveryone', 'shiprocket'])
 const B2C_MANIFESTABLE_STATUSES = new Set([
   'pending',
   'booked',
@@ -38,6 +38,7 @@ export const normalizeB2CActionValue = (value: unknown) =>
 
 const getB2CActionProvider = (order: B2COrderActionShape) => {
   const integrationType = normalizeB2CActionValue(order.integration_type)
+  if (integrationType === 'shiprocket') return 'shiprocket'
   const courierPartner = normalizeB2CActionValue(order.courier_partner)
   const combinedProvider = `${integrationType} ${courierPartner}`.trim()
 

@@ -63,6 +63,9 @@ const getDeliveryOneDisplayName = (courierOrName) => {
 }
 
 export const getCourierDisplayName = (courierOrName, fallback = 'N/A') => {
+  if (courierOrName && typeof courierOrName !== 'string' && (courierOrName.serviceProvider || courierOrName.service_provider || courierOrName.integration_type) === 'shiprocket') {
+    return `${courierOrName.name || courierOrName.courier_name || fallback} (Shiprocket)`
+  }
   if (typeof courierOrName === 'string') {
     if (isDeliveryOneValue(courierOrName)) return getDeliveryOneDisplayName(courierOrName)
     return courierOrName || fallback
@@ -75,4 +78,4 @@ export const getCourierDisplayName = (courierOrName, fallback = 'N/A') => {
 }
 
 export const getProviderDisplayName = (provider, fallback = 'Not selected') =>
-  isDeliveryOneValue(provider) ? 'Delhivery' : provider === 'shadowfax' ? 'Shadowfax' : provider || fallback
+  isDeliveryOneValue(provider) ? 'Delhivery' : provider === 'shadowfax' ? 'Shadowfax' : provider === 'shiprocket' ? 'Shiprocket' : provider || fallback

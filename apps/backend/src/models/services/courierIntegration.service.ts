@@ -64,7 +64,7 @@ export const buildCourierWhereClause = (filters: CourierFilters = {}) => {
   const conditions = [
     eq(couriers.isEnabled, true),
     inArray(couriers.serviceProvider, [...VISIBLE_SERVICE_PROVIDERS]),
-    inArray(couriers.id, [...DELIVERY_ONE_ALLOWED_COURIER_IDS, SHADOWFAX_COURIER_ID]),
+    or(eq(couriers.serviceProvider, 'shiprocket'), inArray(couriers.id, [...DELIVERY_ONE_ALLOWED_COURIER_IDS, SHADOWFAX_COURIER_ID]))!,
   ]
 
   if (filters.name) {
@@ -284,7 +284,7 @@ export const getCourierById = async (id: number) => {
         eq(couriers.id, id),
         eq(couriers.isEnabled, true),
         inArray(couriers.serviceProvider, [...VISIBLE_SERVICE_PROVIDERS]),
-        inArray(couriers.id, [...DELIVERY_ONE_ALLOWED_COURIER_IDS, SHADOWFAX_COURIER_ID]),
+        or(eq(couriers.serviceProvider, 'shiprocket'), inArray(couriers.id, [...DELIVERY_ONE_ALLOWED_COURIER_IDS, SHADOWFAX_COURIER_ID]))!,
       ),
     )
 
@@ -368,7 +368,7 @@ export const getShippingRates = async (filters: ShippingRateFilters = {}, option
     .where(
       and(
         ...conditions,
-        inArray(shippingRates.courier_id, [...DELIVERY_ONE_ALLOWED_COURIER_IDS, SHADOWFAX_COURIER_ID]),
+        or(eq(shippingRates.service_provider, 'shiprocket'), inArray(shippingRates.courier_id, [...DELIVERY_ONE_ALLOWED_COURIER_IDS, SHADOWFAX_COURIER_ID]))!,
         inArray(sql`lower(trim(coalesce(${shippingRates.service_provider}, '')))`, [
           ...VISIBLE_SERVICE_PROVIDERS,
         ]),
@@ -653,6 +653,7 @@ export const updateShippingRate = async (
   if (normalizedServiceProvider === 'shadowfax' && (Number(courierId) !== SHADOWFAX_COURIER_ID || normalizedBusinessType !== 'b2c')) {
     throw new Error('Shadowfax rate cards require courier ID 101 and B2C business type')
   }
+  if (normalizedServiceProvider === 'shiprocket' && normalizedBusinessType !== 'b2c') throw new Error('Shiprocket catalog rate cards are B2C only. Use the international operator APIs for international shipments.')
   const previousServiceProvider =
     normalizeB2CServiceProvider(previous_service_provider) ||
     normalizeB2CServiceProvider(existingDefault?.service_provider) ||
@@ -892,6 +893,7 @@ export const upsertShippingRate = async (input: RateInput) => {
   if (finalServiceProvider === 'shadowfax' && (Number(input.courier_id) !== SHADOWFAX_COURIER_ID || input.business_type !== 'b2c')) {
     throw new Error('Shadowfax supports courier 101 and B2C rate cards only')
   }
+  if (finalServiceProvider === 'shiprocket' && input.business_type !== 'b2c') throw new Error('Shiprocket catalog rate cards are B2C only.')
   const shouldReplaceCodSlabs = input.business_type === 'b2c' && Array.isArray(input.cod_slabs)
   const explicitCodSlabs = shouldReplaceCodSlabs ? normaliseCodSlabs(input.cod_slabs || []) : []
   if (shouldReplaceCodSlabs) {
@@ -1026,6 +1028,7 @@ export const createCourier = async (data: {
   if (normalizedProvider === 'shadowfax' && (courierId !== SHADOWFAX_COURIER_ID || data.businessType?.includes('b2b'))) {
     throw new Error('Shadowfax uses internal courier ID 101 and supports B2C only.')
   }
+  if (normalizedProvider === 'shiprocket' && data.businessType?.includes('b2b')) throw new Error('Shiprocket catalog supports B2C only.')
   console.log('data', data)
   // Check if courier already exists for this service provider
   // Same courier ID can exist for different service providers
@@ -1042,7 +1045,7 @@ export const createCourier = async (data: {
 
   // Validate and set businessType (default to both if not provided)
   const businessType =
-    normalizedProvider === 'shadowfax' ? ['b2c'] : data?.businessType && data.businessType.length > 0 ? data.businessType : ['b2c', 'b2b']
+    ['shadowfax','shiprocket'].includes(normalizedProvider) ? ['b2c'] : data?.businessType && data.businessType.length > 0 ? data.businessType : ['b2c', 'b2b']
 
   // Insert new courier
   const [newCourier] = await db
@@ -1052,7 +1055,7 @@ export const createCourier = async (data: {
       id: courierId,
       serviceProvider: normalizedProvider,
       businessType: businessType,
-      ...(normalizedProvider === 'shadowfax' ? { isEnabled: false } : {}),
+      ...(['shadowfax','shiprocket'].includes(normalizedProvider) ? { isEnabled: false } : {}),
     } as any)
     .returning()
 

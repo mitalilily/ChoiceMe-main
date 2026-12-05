@@ -48,7 +48,7 @@ const OrdersTable = ({
     [],
   )
 
-  const supportedCancellationProviders = useMemo(() => new Set(['delhivery', 'deliveryone']), [])
+  const supportedCancellationProviders = useMemo(() => new Set(['delhivery', 'deliveryone', 'shiprocket']), [])
 
   const captions = ['Order', 'AWB', 'Docs', 'Seller', 'Customer', 'Status', 'Type', 'Amount', 'Courier', 'Created']
   const columnKeys = [

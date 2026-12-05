@@ -6,6 +6,7 @@ import { DeliveryOneService } from './couriers/deliveryone.service'
 import { EkartService } from './couriers/ekart.service'
 import { XpressbeesService } from './couriers/xpressbees.service'
 import { getShadowfaxService } from './shadowfaxIntegration.service'
+import { getShiprocketService } from './shiprocketIntegration.service'
 import { applyCancellationRefundOnce } from './webhookProcessor'
 import { sendShipmentStatusEmailIfChanged } from './shipmentNotification.service'
 import {
@@ -137,6 +138,17 @@ export async function cancelOrderShipment(orderId: string, expectedUserId?: stri
   } else if (integration === 'deliveryone') {
     const svc = new DeliveryOneService()
     cancellationResult = await svc.cancelShipment(order.awb_number)
+  } else if (integration === 'shiprocket') {
+    const response = await (await getShiprocketService()).cancel(order.awb_number)
+    const rejected = response?.not_cancelled || response?.data?.not_cancelled
+    const cancelled = response?.cancelled || response?.data?.cancelled
+    if (Array.isArray(rejected) && rejected.length) throw new Error('Shiprocket did not confirm cancellation.')
+    if (!(Array.isArray(cancelled) && cancelled.some((item:any)=>String(item.awb||item.awb_code||item)===String(order.awb_number)))) {
+      const tracking = await (await getShiprocketService()).track(order.awb_number)
+      const current=tracking?.tracking_data?.shipment_track?.[0]
+      if (Number(tracking?.tracking_data?.shipment_status)!==8 && !/^cancelled$/i.test(String(current?.current_status||''))) throw new Error('Shiprocket accepted cancellation for processing but has not confirmed it yet. No refund issued; retry reconciliation shortly.')
+    }
+    cancellationResult = { success: true }
   } else if (integration === 'shadowfax') {
     const svc = await getShadowfaxService()
     cancellationResult = await svc.cancelOrder(order.order_type === 'reverse' ? 'reverse' : 'forward', order.awb_number)

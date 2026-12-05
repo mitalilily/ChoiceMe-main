@@ -23,7 +23,7 @@ import { SmartTabs } from '../../components/UI/tab/Tabs'
 import type { Column } from '../../components/UI/table/DataTable'
 import DataTable from '../../components/UI/table/DataTable'
 import TableSkeleton from '../../components/UI/table/TableSkeleton'
-import { useShippingRates } from '../../hooks/Integrations/useCouriers'
+import { useShippingRates, useAllCouriersWithDetails } from '../../hooks/Integrations/useCouriers'
 import { useZones } from '../../hooks/useZones'
 import {
   DELHIVERY_COURIER_FILTER_OPTIONS_BY_NAME,
@@ -247,6 +247,8 @@ const RateCard = () => {
   const { data, isLoading, isError } = useShippingRates({ ...filters, businessType: businessType })
 
   const rates: ShippingRate[] = data || []
+  const { data: catalog = [] } = useAllCouriersWithDetails()
+  const shiprocketFilters = businessType === 'b2c' ? catalog.filter((c:any) => c.serviceProvider === 'shiprocket').map((c:any) => ({ label: getCourierDisplayName(c), value: c.name })) : []
 
   console.log('rates', rates)
 
@@ -304,7 +306,7 @@ const RateCard = () => {
       name: 'courier',
       label: 'Courier',
       type: 'multiselect',
-      options: businessType === 'b2c' ? B2C_COURIER_FILTER_OPTIONS_BY_NAME : DELHIVERY_COURIER_FILTER_OPTIONS_BY_NAME,
+      options: businessType === 'b2c' ? [...B2C_COURIER_FILTER_OPTIONS_BY_NAME, ...shiprocketFilters] : DELHIVERY_COURIER_FILTER_OPTIONS_BY_NAME,
     },
     { name: 'min_weight', label: 'Min Weight (kg)', type: 'text', placeholder: 'Enter min weight' },
   ]

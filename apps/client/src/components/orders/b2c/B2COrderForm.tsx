@@ -78,7 +78,7 @@ export type B2CFormData = {
   pickupLocationId?: string
   pickupLocationPincode?: string
   pickupLocationName?: string
-  integrationType?: 'delhivery' | 'xpressbees' | 'ekart' | 'deliveryone' | 'icarry' | 'shadowfax'
+  integrationType?: 'delhivery' | 'xpressbees' | 'ekart' | 'deliveryone' | 'icarry' | 'shadowfax' | 'shiprocket'
   shippingMode?: string
   pickupAddress?: string
   pickupLocationPOCName?: string

@@ -12,6 +12,7 @@ import {
   VStack,
 } from '@chakra-ui/react'
 import { useEffect, useState } from 'react'
+import ShiprocketCard from './ShiprocketCard'
 import { useCourierCredentials, useUpdateDeliveryOneCredentials, useUpdateShadowfaxCredentials } from 'hooks/useCouriers'
 
 const CourierCredentials = () => {
@@ -103,6 +104,7 @@ const CourierCredentials = () => {
       </Text>
 
       <Flex gap={4} flexWrap="wrap">
+        <ShiprocketCard />
         <Box borderWidth="1px" borderRadius="lg" p={5} minW={{ base: 0, md: '320px' }} w="100%" flex="1" maxW="520px">
           <VStack spacing={4} align="stretch">
             <Flex justify="space-between" align="center">

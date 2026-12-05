@@ -96,6 +96,10 @@ import { resolveBookingWarehouseSelection } from '../../utils/bookingWarehouseSe
 import { getShadowfaxService, placeShadowfaxBooking, shadowfaxEnabled, shadowfaxBookingLockPool } from './shadowfaxIntegration.service'
 import { buildShadowfaxPayload, normalizeShadowfaxTracking, shadowfaxWeightKg } from './couriers/shadowfaxPayload'
 import { SHADOWFAX_COURIER_ID } from './couriers/shadowfax.service'
+import { getShiprocketService, placeShiprocketBooking, shiprocketEnabled, shiprocketBookingLockPool } from './shiprocketIntegration.service'
+import { normalizeShiprocketTracking, shiprocketKg } from './couriers/shiprocketPayload'
+import { applyCancellationRefundOnce } from './webhookProcessor'
+import { recordNdrEvent } from './ndr.service'
 
 // Load correct .env based on NODE_ENV
 const env = process.env.NODE_ENV || 'development'
@@ -1248,7 +1252,7 @@ const getProviderRateAmount = (providerRate?: { total?: unknown; freight?: unkno
   return freight ?? cod
 }
 
-const QUOTE_BACKED_PROVIDER_KEYS = new Set(['deliveryone'])
+const QUOTE_BACKED_PROVIDER_KEYS = new Set(['deliveryone', 'shiprocket'])
 
 const roundMoneyValue = (value: unknown) => {
   const parsed = Number(value ?? 0)
@@ -1777,6 +1781,7 @@ export const fetchAvailableCouriersWithRates = async (
     for (const row of systemCourierRows) {
       const providerKey = normalizeProviderKey(row.serviceProvider)
       if (providerKey === 'shadowfax' && !shadowfaxEnabled()) continue
+      if (providerKey === 'shiprocket' && !shiprocketEnabled()) continue
       if (!providerKey || !SUPPORTED_PROVIDERS.includes(providerKey as any)) continue
       if (
         providerKey === 'delhivery' &&
@@ -2190,6 +2195,22 @@ export const fetchAvailableCouriersWithRates = async (
       })
     }
 
+    const shiprocketQuotes = new Map<number, any>()
+    if (enabledProviders.has('shiprocket') && shiprocketEnabled()) {
+      try {
+        const service = await getShiprocketService()
+        const response = await service.serviceability({ pickup_postcode: params.origin, delivery_postcode: params.destination,
+          cod: params.payment_type === 'cod' ? 1 : 0, weight: shiprocketKg(params.weight),
+          length: params.length, breadth: params.breadth, height: params.height,
+          declared_value: params.order_amount || params.orderAmount || 1,
+          is_return: params.isReverse || params.payment_type === 'reverse' ? 1 : 0 })
+        for (const quote of response?.data?.available_courier_companies || []) {
+          if (Number(quote.rate) > 0) shiprocketQuotes.set(Number(quote.courier_company_id), quote)
+        }
+        if (shiprocketQuotes.size) registerServiceableProvider('shiprocket', { providerId: 'shiprocket', providerName: 'Shiprocket', codAvailable: true, prepaidAvailable: true, edd: 'Carrier estimate', raw: null })
+      } catch { console.warn('[Shiprocket] Serviceability unavailable; other couriers remain unchanged.') }
+    }
+
     if (enabledProviders.has('shadowfax') && shadowfaxEnabled()) {
       try {
         const shadowfax = await getShadowfaxService(true)
@@ -2241,6 +2262,8 @@ export const fetchAvailableCouriersWithRates = async (
       if (!providerMeta) continue
 
       for (const courier of bucket.rows) {
+        const shiprocketQuote = providerKey === 'shiprocket' ? shiprocketQuotes.get(Number(courier.id)) : null
+        if (providerKey === 'shiprocket' && !shiprocketQuote) continue
         const xpressbeesRecord =
           providerKey === 'xpressbees'
             ? xpressbeesResp?.records?.find(
@@ -2257,7 +2280,9 @@ export const fetchAvailableCouriersWithRates = async (
               raw: xpressbeesRecord,
             })
           : null
-        const providerRate = providerKey === 'ekart' ? ekartProviderRate : xpressbeesProviderRate
+        const providerRate = providerKey === 'shiprocket'
+          ? buildProviderRate('shiprocket', { total: shiprocketQuote.rate, freight: shiprocketQuote.freight_charge, cod: shiprocketQuote.cod_charges, chargeable_weight: Number(shiprocketQuote.charge_weight) * 1000, raw: null })
+          : providerKey === 'ekart' ? ekartProviderRate : xpressbeesProviderRate
         providerMeta.matchedCourierIds.add(Number(courier.id))
         combinedCouriers.push({
           id: courier.id,
@@ -2266,7 +2291,8 @@ export const fetchAvailableCouriersWithRates = async (
           serviceProvider: courier.serviceProvider ?? providerKey,
           cod: providerMeta.codAvailable,
           prepaid: providerMeta.prepaidAvailable,
-          edd: providerMeta.edd,
+          edd: shiprocketQuote?.etd || providerMeta.edd,
+          ...(shiprocketQuote ? { shipping_mode: Number(shiprocketQuote.is_surface) === 1 ? 'surface' : 'air' } : {}),
           approxZone: null,
           createdAt: courier.createdAt,
           courier_cost_estimate:
@@ -2380,6 +2406,7 @@ export const fetchAvailableCouriersWithRates = async (
         const providerKey = normalizeProviderKey(rateCard.service_provider)
         // Never manufacture Shadowfax availability from a local rate when live checks failed.
         if (providerKey === 'shadowfax' && (!shadowfaxEnabled() || !serviceableProviders.has('shadowfax'))) continue
+        if (providerKey === 'shiprocket' && (!shiprocketEnabled() || !shiprocketQuotes.has(Number(rateCard.courier_id)))) continue
         if (!providerKey) continue
         if (!VISIBLE_SERVICE_PROVIDERS.includes(providerKey as any)) continue
 
@@ -2679,7 +2706,7 @@ export const fetchAvailableCouriersWithRates = async (
       const providerKey = normalizeProviderKey(c.integration_type || c.serviceProvider || '')
       const inSystem = isCourierInSystem(providerKey, c.id)
       const requiredRateType = isReverseShipment ? 'rto' : 'forward'
-      const localRatesAvailable = !requireLocalRates || Boolean(c.localRates?.[requiredRateType])
+      const localRatesAvailable = !(requireLocalRates || providerKey === 'shiprocket') || Boolean(c.localRates?.[requiredRateType])
       const localRateCardCandidate = c.provider_serviceability?.source === 'local_rate_card'
 
       if ((!inSystem && !localRateCardCandidate) || !localRatesAvailable) {
@@ -3949,16 +3976,21 @@ export const createB2CShipmentService = async (
 ) => {
   const { getIntegrationTypeFromProviderCode } = await import('../../utils/externalApiHelpers')
   const provider = normalizeServiceProviderKey(params.integration_type || getIntegrationTypeFromProviderCode(params.provider_code))
-  if (provider !== 'shadowfax') return createB2CShipmentServiceImpl(params, userId, is_external_api, options)
-  await getShadowfaxService(true)
+  if (!provider && params.courier_id) {
+    const configured = await db.select({provider:couriers.serviceProvider}).from(couriers).where(and(eq(couriers.id,Number(params.courier_id)),eq(couriers.isEnabled,true)))
+    if (configured.some(c=>c.provider==='shiprocket')) throw new HttpError(400,'Shiprocket booking requires integration_type or the provider_code from serviceability.')
+  }
+  if (provider !== 'shadowfax' && provider !== 'shiprocket') return createB2CShipmentServiceImpl(params, userId, is_external_api, options)
+  if (provider === 'shiprocket') await getShiprocketService(true)
+  else await getShadowfaxService(true)
   const [shadowfaxCourier] = await db.select({ enabled: couriers.isEnabled }).from(couriers)
-    .where(and(eq(couriers.id, SHADOWFAX_COURIER_ID), eq(couriers.serviceProvider, 'shadowfax'))).limit(1)
-  if (!shadowfaxCourier?.enabled) throw new HttpError(503, 'Shadowfax courier is not enabled for booking.')
+    .where(and(eq(couriers.id, provider === 'shiprocket' ? Number(params.courier_id) : SHADOWFAX_COURIER_ID), eq(couriers.serviceProvider, provider))).limit(1)
+  if (!shadowfaxCourier?.enabled) throw new HttpError(503, `${provider} courier is not enabled for booking.`)
   if (!params.order_number) throw new HttpError(400, 'Order number is required.')
-  if (params.payment_type !== 'reverse' && !params.isReverse && Number(params.courier_id) !== SHADOWFAX_COURIER_ID) throw new HttpError(400, 'Select a valid Shadowfax courier.')
-  params.integration_type = 'shadowfax'
-  const lock = await shadowfaxBookingLockPool.connect()
-  const lockKey = `shadowfax:${userId}:${params.order_number}`
+  if (provider === 'shadowfax' && params.payment_type !== 'reverse' && !params.isReverse && Number(params.courier_id) !== SHADOWFAX_COURIER_ID) throw new HttpError(400, 'Select a valid Shadowfax courier.')
+  params.integration_type = provider
+  const lock = await (provider === 'shiprocket' ? shiprocketBookingLockPool : shadowfaxBookingLockPool).connect()
+  const lockKey = `${provider}:${userId}:${params.order_number}`
   let locked = false
   try {
     const { rows: [result] } = await lock.query('SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS locked', [lockKey])
@@ -3977,7 +4009,7 @@ export const createB2CShipmentService = async (
       params.package_length = Number(original.length)
       params.package_breadth = Number(original.breadth)
       params.package_height = Number(original.height)
-      params.courier_id = SHADOWFAX_COURIER_ID
+      if (provider === 'shadowfax') params.courier_id = SHADOWFAX_COURIER_ID
       params.pickup_location_id = undefined
       params.pickup = {
         warehouse_name: original.buyer_name, name: original.buyer_name, phone: original.buyer_phone,
@@ -4665,12 +4697,13 @@ const createB2CShipmentServiceImpl = async (
 
     const integrationType = requestedIntegrationType as
       | 'shadowfax'
+      | 'shiprocket'
       | 'delhivery'
       | 'ekart'
       | 'xpressbees'
       | 'deliveryone'
     const providerName =
-      integrationType === 'shadowfax' ? 'Shadowfax' : integrationType === 'delhivery'
+      integrationType === 'shiprocket' ? 'Shiprocket' : integrationType === 'shadowfax' ? 'Shadowfax' : integrationType === 'delhivery'
         ? 'Delhivery'
         : integrationType === 'ekart'
           ? 'Ekart Logistics'
@@ -4679,7 +4712,18 @@ const createB2CShipmentServiceImpl = async (
             : 'Xpressbees'
 
     let providerQuoteForBooking = 0
-    if (!isReverseShipment && isQuoteBackedProvider(integrationType)) {
+    if (integrationType === 'shiprocket') {
+      const service = await getShiprocketService(true)
+      const response = await service.serviceability({ pickup_postcode: bookingPickupPincode, delivery_postcode: bookingDestinationPincode,
+        cod: params.payment_type === 'cod' ? 1 : 0, weight: shiprocketKg(params.package_weight),
+        length: params.package_length, breadth: params.package_breadth, height: params.package_height,
+        declared_value: params.order_amount, is_return: isReverseShipment ? 1 : 0 })
+      const quote = response?.data?.available_courier_companies?.find((q:any) => Number(q.courier_company_id) === Number(params.courier_id))
+      if (!(Number(quote?.rate) > 0)) throw new HttpError(422, 'Selected Shiprocket courier is not serviceable or has no live quote. No shipment was created.')
+      providerQuoteForBooking = Number(quote.rate)
+      params.courier_cost = providerQuoteForBooking
+    }
+    if (!isReverseShipment && isQuoteBackedProvider(integrationType) && integrationType !== 'shiprocket') {
       try {
         const quoteParams = {
           courierId: params.courier_id,
@@ -4735,7 +4779,7 @@ const createB2CShipmentServiceImpl = async (
       }
     }
 
-    if ((['delhivery', 'deliveryone'].includes(integrationType) && !isReverseShipment) || integrationType === 'shadowfax') {
+    if ((['delhivery', 'deliveryone'].includes(integrationType) && !isReverseShipment) || integrationType === 'shadowfax' || integrationType === 'shiprocket') {
       const insuranceSettings = await getShipmentInsuranceSettings()
       const insuranceChargeBasis = computeB2CInsuranceChargeBasis(params)
       const insuranceCharge = computeShipmentInsuranceCharge({
@@ -4755,7 +4799,7 @@ const createB2CShipmentServiceImpl = async (
       if (expectedWalletDebit > 0 && walletBalance < expectedWalletDebit) {
         throw new HttpError(
           400,
-          `Insufficient wallet balance to create Delhivery shipment. Required INR ${expectedWalletDebit.toFixed(
+          `Insufficient wallet balance to create ${providerName} shipment. Required INR ${expectedWalletDebit.toFixed(
             2,
           )}, available INR ${walletBalance.toFixed(2)}.`,
         )
@@ -4789,7 +4833,15 @@ const createB2CShipmentServiceImpl = async (
     let providerCourierCost: number | null = null
     let providerSortCode: string | null = null
 
-    if (integrationType === 'shadowfax') {
+    if (integrationType === 'shiprocket') {
+      const [seller] = await db.select({ email: users.email }).from(users).where(eq(users.id,userId)).limit(1)
+      const result = await placeShiprocketBooking(shipmentProviderParams,userId,seller?.email || '')
+      providerCourierCost = providerQuoteForBooking
+      shipmentData = { success: true, data: result }
+      shipmentSuccessPackage = { waybill: result.awb_number }
+      shipmentMeta = { shipment_id: String(result.shipment_id), awb_number: result.awb_number, courier_name: result.courier_name,
+        courier_id: Number(params.courier_id), courier_cost: providerCourierCost, label: result.label }
+    } else if (integrationType === 'shadowfax') {
       const shadowfax = await getShadowfaxService(true)
       const direction = isReverseShipment ? 'reverse' : 'forward'
       const payload = buildShadowfaxPayload(shipmentProviderParams, userId, direction)
@@ -5442,7 +5494,7 @@ const createB2CShipmentServiceImpl = async (
       }
 
       // 3️⃣ CREATE LOCAL ORDER ENTRY (no seller insurance for B2C – platform liability only)
-      const orderStatus = integrationType === 'shadowfax' ? 'booked' :
+      const orderStatus = ['shadowfax','shiprocket'].includes(integrationType) ? 'booked' :
         ['delhivery', 'deliveryone'].includes(integrationType) &&
         !isReverseShipment &&
         shipmentMeta.awb_number
@@ -5610,7 +5662,7 @@ const createB2CShipmentServiceImpl = async (
       // 4️⃣ WALLET TRANSACTION
       // Delhivery forward orders are charged at booking; other forward couriers are charged after manifest.
       const shouldDeferWalletDebit =
-        !isReverseShipment && !['delhivery', 'deliveryone', 'shadowfax'].includes(integrationType)
+        !isReverseShipment && !['delhivery', 'deliveryone', 'shadowfax', 'shiprocket'].includes(integrationType)
       const finalWalletDebit = walletDebit ?? 0
       if (shouldDeferWalletDebit) {
         console.log('ℹ️ Deferring wallet debit until manifest success for B2C order', {
@@ -6681,6 +6733,18 @@ export const generateManifestService = async (params: {
         }
 
         const integrationType = integrationTypes[0] || 'deliveryone'
+
+        if (integrationType === 'shiprocket') {
+          const fullOrders:any[] = []
+          for (const order of orders) { const [full] = await tx.select().from(b2c_orders).where(eq(b2c_orders.id,order.id)); if(full)fullOrders.push(full) }
+          const shipmentIds=fullOrders.map(order=>Number(order.shipment_id))
+          if(shipmentIds.some(id=>!Number.isSafeInteger(id)||id<=0))throw new HttpError(422,'Shiprocket shipment identifiers are missing; reconcile the selected orders.')
+          const response=await (await getShiprocketService()).invoke('labels-manifests-invoice-generate-manifest',{body:{shipment_id:shipmentIds}})
+          if(Number(response.status)!==1||typeof response.manifest_url!=='string'||!response.manifest_url.startsWith('https://'))throw new HttpError(502,'Shiprocket manifest was not confirmed.')
+          // The remote action succeeded; retain its URL without booking another shipment.
+          for(const order of fullOrders)await tx.update(b2c_orders).set({manifest:response.manifest_url,manifest_error:null,updated_at:new Date()}).where(eq(b2c_orders.id,order.id))
+          return {manifest_id:shipmentIds.join('-'),manifest_url:response.manifest_url,manifest_key:response.manifest_url}
+        }
 
         if (integrationType === 'xpressbees' || integrationType === 'ekart') {
           if (params.type !== 'b2c') {
@@ -9980,7 +10044,7 @@ const getTrackingProviderKey = (order: {
     .replace(/[\s_-]+/g, '')
   let providerKey = normalizeServiceProviderKey(order.integration_type)
 
-  if (!['delhivery', 'deliveryone', 'xpressbees', 'shadowfax'].includes(providerKey)) {
+  if (!['delhivery', 'deliveryone', 'xpressbees', 'shadowfax', 'shiprocket'].includes(providerKey)) {
     if (courierPartner.includes('deliveryone') || courierPartner.includes('delhiveryone')) {
       providerKey = 'deliveryone'
     } else if (courierPartner.includes('delhivery')) {
@@ -9997,6 +10061,8 @@ const fetchLiveTrackingForOrder = async (
   order: OrderSummary,
 ): Promise<ProviderNormalizedTracking | null> => {
   const providerKey = getTrackingProviderKey(order)
+
+  if (providerKey === 'shiprocket') return normalizeShiprocketTracking(await (await getShiprocketService()).track(String(order.awb_number)))
 
   if (providerKey === 'shadowfax') {
     const shadowfax = await getShadowfaxService()
@@ -10176,7 +10242,7 @@ const shouldSyncB2CTrackingStatus = (order: any) => {
   if (TRACKING_SYNC_TERMINAL_STATUSES.has(currentStatus)) return false
 
   const providerKey = getTrackingProviderKey(order)
-  return providerKey === 'deliveryone' || providerKey === 'xpressbees' || providerKey === 'shadowfax'
+  return providerKey === 'deliveryone' || providerKey === 'xpressbees' || providerKey === 'shadowfax' || providerKey === 'shiprocket'
 }
 
 const toB2COrderSummary = (order: any): OrderSummary => ({
@@ -10245,7 +10311,26 @@ const persistB2CTrackingStatus = async (
 
   updateData.updated_at = new Date()
 
-  await db.update(b2c_orders).set(updateData).where(eq(b2c_orders.id, order.id))
+  if (getTrackingProviderKey(order) === 'shiprocket') {
+    // Serialize cancellation reconciliation with the cancellation API. Only a
+    // confirmed carrier cancellation may refund the original wallet debit.
+    const applied = await db.transaction(async (tx) => {
+      const [fresh] = await tx.select().from(b2c_orders)
+        .where(eq(b2c_orders.id, order.id)).for('update')
+      if (!fresh || normalizeStatusToken(fresh.order_status) !== currentStatus) return false
+      await tx.update(b2c_orders).set(updateData).where(eq(b2c_orders.id, order.id))
+      if (nextStatus === 'cancelled') await applyCancellationRefundOnce(tx, fresh, 'shiprocket_tracking_confirmed')
+      return true
+    })
+    if (!applied) return null
+    if (statusChanged && nextStatus === 'ndr' && order.user_id) {
+      await recordNdrEvent({ orderId: order.id, userId: order.user_id,
+        awbNumber: order.awb_number, status: 'ndr', reason: providerData.shipment_info || providerData.status,
+        payload: providerData.raw }).catch(() => console.warn('[Shiprocket] NDR event recording needs reconciliation.'))
+    }
+  } else {
+    await db.update(b2c_orders).set(updateData).where(eq(b2c_orders.id, order.id))
+  }
 
   // Tracking polling/webhooks update the local shipment first. Mirror the
   // same status and tracking data to Shopify after every real status change.
@@ -10351,7 +10436,7 @@ export const syncB2COrderTrackingById = async (
   orderId: string,
   options: {
     userId?: string
-    provider?: 'delhivery' | 'deliveryone' | 'xpressbees' | 'shadowfax'
+    provider?: 'delhivery' | 'deliveryone' | 'xpressbees' | 'shadowfax' | 'shiprocket'
     emitEvents?: boolean
   } = {},
 ) => {
@@ -10436,6 +10521,13 @@ export const requestB2CPickupByOrderIdService = async (
   const providerKey = normalizeServiceProviderKey(
     order.integration_type || order.courier_partner || '',
   )
+  if (providerKey === 'shiprocket') {
+    if (!order.awb_number || !Number(order.shipment_id)) throw new HttpError(422,'A Shiprocket shipment and AWB are required before pickup.')
+    const response = await (await getShiprocketService()).invoke('couriers-request-for-shipment-pickup',{body:{shipment_id:[Number(order.shipment_id)],status:'retry',...(params.pickup_date?{pickup_date:[params.pickup_date]}:{})}})
+    if(Number(response.pickup_status)!==1)throw new HttpError(502,'Shiprocket pickup has not been confirmed. Reconcile before retrying.')
+    await db.update(b2c_orders).set({pickup_status:'scheduled',pickup_error:null,updated_at:new Date()}).where(eq(b2c_orders.id,order.id))
+    return {order_id:order.id,awb_number:order.awb_number,pickup_status:'scheduled',provider:'shiprocket',data:response}
+  }
   if (!['deliveryone', 'delhivery'].includes(providerKey)) {
     throw new HttpError(400, 'Pickup request is available for Delhivery orders only.')
   }

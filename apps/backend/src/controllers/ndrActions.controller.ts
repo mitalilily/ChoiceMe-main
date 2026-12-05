@@ -7,6 +7,21 @@ import { DelhiveryService } from '../models/services/couriers/delhivery.service'
 import { EkartService } from '../models/services/couriers/ekart.service'
 import { XpressbeesService } from '../models/services/couriers/xpressbees.service'
 import { recordNdrEvent } from '../models/services/ndr.service'
+import { getShiprocketService } from '../models/services/shiprocketIntegration.service'
+import { ShiprocketError } from '../models/services/couriers/shiprocketApi.service'
+
+// Call only after the existing merchant-owned order lookup. Never trust a
+// separately supplied AWB or provider to select an account-wide shipment.
+const submitShiprocketNdr = async (order:any, body:any, attachment:any = {}) => {
+  if (String(order.order_status).toLowerCase() !== 'ndr') throw new ShiprocketError('This shipment is not currently in NDR.',409)
+  if (!order.awb_number) throw new ShiprocketError('AWB is required.',400)
+  const response = await (await getShiprocketService()).invoke('ndr-action-ndr',{path:{awb:order.awb_number},body})
+  await recordNdrEvent({orderId:order.id,userId:order.user_id,awbNumber:order.awb_number,
+    status:'ndr_action',reason:'merchant_shiprocket_action_requested',remarks:body.action,
+    attachmentKey:attachment.attachmentKey,attachmentName:attachment.attachmentName,attachmentMime:attachment.attachmentMime,
+    payload:{source:'merchant',provider:'shiprocket',request:body,response}})
+  return response
+}
 
 // Provider values are trusted from orders (integration_type: 'deliveryone')
 
@@ -150,6 +165,12 @@ export const ndrReattemptController = async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, message: 'Missing integration_type on order.' })
     }
     // Branch by provider
+    if (provider === 'shiprocket') {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(nextAttemptDate) || !Number.isFinite(Date.parse(nextAttemptDate))) return res.status(400).json({success:false,message:'Valid nextAttemptDate (YYYY-MM-DD) is required.'})
+      const data=await submitShiprocketNdr(order,{action:'re-attempt',comments:comments||'Seller requested delivery reattempt',deferred_date:nextAttemptDate,
+        ...(alternateAddress?{address1:alternateAddress}:{}),...(alternateNumber?{phone:alternateNumber}:{})},{attachmentKey,attachmentName,attachmentMime})
+      return res.json({success:true,data})
+    }
 
     if (provider === 'delhivery' || provider === 'delhivyery') {
       const delhivery = new DelhiveryService()
@@ -253,6 +274,7 @@ export const ndrReattemptController = async (req: Request, res: Response) => {
 
     return res.status(400).json({ success: false, message: `Unsupported provider: ${provider}` })
   } catch (err: any) {
+    if(err instanceof ShiprocketError)return res.status(err.statusCode).json({success:false,message:err.message})
     console.error('NDR Reattempt error:', err)
     return res.status(500).json({ success: false, message: err.message || 'Internal error' })
   }
@@ -327,6 +349,11 @@ export const ndrChangeAddressController = async (req: Request, res: Response) =>
     if (!provider)
       return res.status(400).json({ success: false, message: 'Missing integration_type on order.' })
     // Branch by provider
+    if (provider === 'shiprocket') {
+      if ((pincode && String(pincode)!==String(order.pincode)) || (name && name!==order.buyer_name)) return res.status(422).json({success:false,message:'Shiprocket NDR permits address lines, not a changed destination pincode or recipient name.'})
+      const data=await submitShiprocketNdr(order,{action:'re-attempt',comments:'Seller requested delivery address correction',address1:address_1,...(address_2?{address2:address_2}:{})},{attachmentKey,attachmentName,attachmentMime})
+      return res.json({success:true,data})
+    }
 
     if (provider === 'delhivery' || provider === 'delhivyery') {
       const delhivery = new DelhiveryService()
@@ -499,6 +526,7 @@ export const ndrChangeAddressController = async (req: Request, res: Response) =>
 
     return res.status(400).json({ success: false, message: `Unsupported provider: ${provider}` })
   } catch (err: any) {
+    if(err instanceof ShiprocketError)return res.status(err.statusCode).json({success:false,message:err.message})
     console.error('NDR Change Address error:', err)
     return res.status(500).json({ success: false, message: err.message || 'Internal error' })
   }
@@ -562,6 +590,10 @@ export const ndrChangePhoneController = async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, message: 'Missing integration_type on order.' })
     // Branch by provider
 
+    if (provider === 'shiprocket') {
+      const data=await submitShiprocketNdr(order,{action:'re-attempt',comments:'Seller requested contact phone correction',phone:String(phone)},{attachmentKey,attachmentName,attachmentMime})
+      return res.json({success:true,data})
+    }
     if (provider === 'delhivery') {
       const delhivery = new DelhiveryService()
       const wb = awb || order.awb_number
@@ -717,6 +749,7 @@ export const ndrChangePhoneController = async (req: Request, res: Response) => {
       .status(400)
       .json({ success: false, message: 'Unsupported courier integration type.' })
   } catch (err: any) {
+    if(err instanceof ShiprocketError)return res.status(err.statusCode).json({success:false,message:err.message})
     console.error('NDR Change Phone error:', err)
     return res.status(500).json({ success: false, message: err.message || 'Internal error' })
   }
@@ -789,6 +822,9 @@ export const ndrBulkActionController = async (req: Request, res: Response) => {
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ success: false, message: 'items array is required' })
     }
+    if (items.length > 100) return res.status(400).json({success:false,message:'At most 100 NDR actions are accepted per request.'})
+    const actor=(req as any).user?.sub
+    if (!actor) return res.status(401).json({success:false,message:'Unauthorized'})
 
     // Eligibility checks: NSL or attempts >= 3 → skip with reason
     const eligible: Array<{ awb: string; provider?: string; action: string; data?: any }>[] =
@@ -796,6 +832,10 @@ export const ndrBulkActionController = async (req: Request, res: Response) => {
     const ineligible: Array<{ awb: string; reason: string }> = []
 
     for (const it of items) {
+      const [owned]=await db.select({provider:b2c_orders.integration_type}).from(b2c_orders)
+        .where(and(eq(b2c_orders.awb_number,it.awb),eq(b2c_orders.user_id,actor))).limit(1)
+      if (!owned) { ineligible.push({awb:it.awb,reason:'Order not found'}); continue }
+      it.provider=String(owned.provider||'').toLowerCase()
       // fetch last NDR event for awb if present
       let last: any = null
       if (it.awb) {
@@ -828,6 +868,21 @@ export const ndrBulkActionController = async (req: Request, res: Response) => {
     }
 
     const results: Record<string, any[]> = {}
+    if(grouped.shiprocket?.length){
+      results.shiprocket=[]
+      for(const item of grouped.shiprocket){
+        try{
+          const [owned]=await db.select().from(b2c_orders).where(and(eq(b2c_orders.awb_number,item.awb),eq(b2c_orders.user_id,actor))).limit(1)
+          const action=String(item.action).toUpperCase(),d=item.data||{}
+          if(!['RE-ATTEMPT','EDIT_DETAILS','RTO','RETURN'].includes(action))throw new ShiprocketError('Unsupported Shiprocket NDR action.',400)
+          const data=await submitShiprocketNdr(owned,{action:['RTO','RETURN'].includes(action)?'return':'re-attempt',comments:String(d.comments||'Seller requested NDR action'),
+            ...(d.phone||d.alternate_number?{phone:String(d.phone||d.alternate_number)}:{}),
+            ...(d.address_1||d.add?{address1:d.address_1||d.add}:{}),...(d.address_2?{address2:d.address_2}:{}),
+            ...(d.next_attempt_date||d.re_attempt_date?{deferred_date:d.next_attempt_date||d.re_attempt_date}:{})})
+          results.shiprocket.push({awb:item.awb,success:true,data})
+        }catch(error){results.shiprocket.push({awb:item.awb,success:false,message:error instanceof ShiprocketError?error.message:'NDR action could not be completed; reconcile before retrying.'})}
+      }
+    }
 
     // Simple retry with backoff for transient errors
     const withRetry = async (fn: () => Promise<any>, retries = 3) => {
@@ -922,7 +977,7 @@ export const ndrBulkActionController = async (req: Request, res: Response) => {
     }
 
     const unsupportedProviders = Object.keys(grouped).filter(
-      (provider) => !['delhivery', 'xpressbees'].includes(provider),
+      (provider) => !['delhivery', 'xpressbees', 'shiprocket'].includes(provider),
     )
     if (unsupportedProviders.length) {
       for (const provider of unsupportedProviders) {

@@ -47,6 +47,7 @@ import { GenericTable } from 'views/Dashboard/Tables/components/GenericTable'
 const providerOptions = [
   { value: 'deliveryone', label: 'Delhivery' },
   { value: 'shadowfax', label: 'Shadowfax' },
+  { value: 'shiprocket', label: 'Shiprocket' },
 ]
 
 const providerLabels = providerOptions.reduce((acc, option) => {
@@ -95,7 +96,7 @@ const Couriers = () => {
       const types = Array.isArray(value) ? value : value ? [value] : ['b2c', 'b2b']
 
       const handleToggle = (type) => {
-        if (row.serviceProvider === 'shadowfax') return
+        if (['shadowfax','shiprocket'].includes(row.serviceProvider)) return
         const currentTypes = types || ['b2c', 'b2b']
         let newTypes = []
 
@@ -271,7 +272,7 @@ const Couriers = () => {
             </AlertTitle>
             <AlertDescription fontSize="xs">
               <Text mb={1}>
-                Delhivery is the only active courier provider. Active courier ID
+                Active Delhivery courier ID
                 {delhiveryCouriers.length > 1 ? 's' : ''}: {activeDelhiveryIds || 'none'}.
               </Text>
             </AlertDescription>
@@ -502,7 +503,7 @@ const Couriers = () => {
                   flex={1}
                   size="md"
                   colorScheme={formData?.businessType?.includes('b2b') ? 'purple' : 'gray'}
-                  isDisabled={formData?.serviceProvider === 'shadowfax'}
+                  isDisabled={['shadowfax','shiprocket'].includes(formData?.serviceProvider)}
                   variant={formData?.businessType?.includes('b2b') ? 'solid' : 'outline'}
                   onClick={() => {
                     const currentTypes = formData?.businessType || ['b2c', 'b2b']

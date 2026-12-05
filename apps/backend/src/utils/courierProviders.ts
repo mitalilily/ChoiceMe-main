@@ -1,12 +1,13 @@
-export const INTEGRATED_SERVICE_PROVIDERS = ['deliveryone', 'delhivery', 'shadowfax'] as const
+export const INTEGRATED_SERVICE_PROVIDERS = ['deliveryone', 'delhivery', 'shadowfax', 'shiprocket'] as const
 
 export type IntegratedServiceProvider = (typeof INTEGRATED_SERVICE_PROVIDERS)[number]
 
-export const VISIBLE_SERVICE_PROVIDERS = ['deliveryone', 'shadowfax'] as const
+export const VISIBLE_SERVICE_PROVIDERS = ['deliveryone', 'shadowfax', 'shiprocket'] as const
 
 export type VisibleServiceProvider = (typeof VISIBLE_SERVICE_PROVIDERS)[number]
 
 export const SERVICE_PROVIDER_LABELS: Record<string, string> = {
+  shiprocket: 'Shiprocket',
   shadowfax: 'Shadowfax',
   delhivery: 'Delhivery',
   deliveryone: 'Delhivery',
@@ -15,6 +16,7 @@ export const SERVICE_PROVIDER_LABELS: Record<string, string> = {
 }
 
 const SERVICE_PROVIDER_ALIASES: Record<string, string> = {
+  shiprocket: 'shiprocket',
   shadowfax: 'shadowfax',
   sfx: 'shadowfax',
   delhivery: 'delhivery',
