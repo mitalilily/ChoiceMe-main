@@ -24,6 +24,16 @@ const { drizzle } = req('drizzle-orm/node-postgres')
     await connection.query('INSERT INTO couriers(id,name,"serviceProvider","isEnabled",business_type) VALUES(999997,$1,$2,true,$3::jsonb) ON CONFLICT DO NOTHING', ['Shiprocket','shiprocket','["b2c"]'])
     const { rows: [courier] } = await connection.query('SELECT "isEnabled" FROM couriers WHERE id=999997 AND "serviceProvider"=$1', ['shiprocket'])
     assert.equal(typeof courier.isEnabled, 'boolean')
+    // Shiprocket and direct-carrier numeric IDs can overlap. A carrier's
+    // catalog must never be reinterpreted as another provider's services.
+    await connection.query('INSERT INTO couriers(id,name,"serviceProvider","isEnabled",business_type) VALUES(99,$1,$2,true,$3::jsonb) ON CONFLICT DO NOTHING', ['Express QA collision','shiprocket','["b2c"]'])
+    const {getAllCouriersListController}=req(path.join(backend,'dist/controllers/admin/courier.controller'))
+    let catalogBody
+    const response={json:body=>{catalogBody=body;return response},status:()=>response}
+    await getAllCouriersListController({query:{businessType:'b2c'}},response)
+    const catalogRows=Array.isArray(catalogBody)?catalogBody:catalogBody.data
+    assert.ok(catalogRows.some(c=>c.id===100&&c.serviceProvider==='deliveryone'),'Shiprocket ID collision must not replace direct Delhivery Express')
+    assert.ok(catalogRows.some(c=>c.id===99&&c.serviceProvider==='shiprocket'),'Shiprocket must retain its own provider identity')
     const { zones } = req(path.join(backend, 'dist/models/schema/zones'))
     const { sql } = req('drizzle-orm')
     const [zone] = await clientModule.db.select({ id: zones.id, code: zones.code }).from(zones)

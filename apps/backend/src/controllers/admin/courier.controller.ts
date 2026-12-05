@@ -84,7 +84,7 @@ const getCanonicalDelhiveryCouriers = async (filters: {
     .where(
       and(
         eq(couriers.isEnabled, true),
-        inArray(couriers.serviceProvider, [...VISIBLE_SERVICE_PROVIDERS]),
+        eq(couriers.serviceProvider, 'deliveryone'),
       ),
     )
 
