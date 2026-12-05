@@ -118,9 +118,8 @@ export async function resolveShiprocketBookingPickup(service: ShiprocketApiServi
   // The selected local warehouse is authoritative; never use another seller's ID or arbitrary stale order JSON.
   if (params.pickup_location_id) {
     const id = String(params.pickup_location_id)
-    const { rows: [row] } = await pool.query(`${warehouseSelect} WHERE p."userId"=$1 AND
-      (p.id::text=$2 OR a.id::text=$2 OR lower(a."addressNickname")=lower($2))
-      ORDER BY CASE WHEN p.id::text=$2 THEN 0 WHEN a.id::text=$2 THEN 1 ELSE 2 END LIMIT 1`, [seller, id])
+    if (!uuid.test(id)) throw new ShiprocketError('Select a saved pickup warehouse ID.', 400)
+    const { rows: [row] } = await pool.query(`${warehouseSelect} WHERE p."userId"=$1 AND p.id=$2 AND p."isPickupEnabled"=true`, [seller, id])
     if (!row) throw new ShiprocketError('Pickup warehouse not found for this seller.', 404)
     const payload = buildShiprocketWarehousePayload(seller, row.warehouse_id, row, row.owner_email)
     const remote = shiprocketPickupRows(await service.invoke('pickup-addresses-get-all-pickup-locations'))

@@ -351,6 +351,7 @@ export async function updatePickupAddressService(
     const onlyFlagsChanged = !data.pickup && !data.rtoAddress
     if (onlyFlagsChanged) {
       console.log('⚙️ Only flags updated (isPrimary/isPickupEnabled). Skipping courier syncs.')
+      if (data.isPickupEnabled !== false) scheduleShiprocketWarehouseSync(pickup.id, userId)
       return pickup
     }
 

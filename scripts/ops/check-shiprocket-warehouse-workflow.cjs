@@ -45,6 +45,7 @@ for(const mod of carriers)for(const value of Object.values(mod))if(typeof value=
   }
   assert.equal(await warehouse.resolveShiprocketBookingPickup(carrier,{pickup_location_id:id,pickup:{phone:'000',address:'untrusted stale JSON'}},seller,'different@example.test'),payload.pickup_location)
   await assert.rejects(warehouse.resolveShiprocketBookingPickup(carrier,{pickup_location_id:id},'44444444-4444-4444-8444-444444444444','other@example.test'),error=>error.statusCode===404)
+  await assert.rejects(warehouse.resolveShiprocketBookingPickup(carrier,{pickup_location_id:'duplicate nickname'},seller,'seller@example.test'),error=>error.statusCode===400)
   assert.equal(carrierReads,1)
   console.log('PASS booking uses saved warehouse contact, isolates sellers and reuses remote version without blocking on bulk-sync lock (offline)')
 })().then(()=>finish(0)).catch(error=>{console.error(error);finish(1)})
