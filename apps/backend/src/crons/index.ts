@@ -17,6 +17,7 @@ import { pollEkartTracking } from './ekartTracking'
 import { pollDeliveryOneTracking } from './deliveryOneTracking'
 import { pollShadowfaxTracking } from './shadowfaxTracking'
 import { pollShiprocketTracking } from './shiprocketTracking'
+import { syncAllShiprocketWarehouses } from '../models/services/shiprocketWarehouse.service'
 import { retryFailedShipmentStatusEmails } from '../models/services/shipmentNotification.service'
 
 let isReconcilingCodRemittances = false
@@ -27,6 +28,9 @@ let isSyncingShopifyOrders = false
 cron.schedule('*/3 * * * *', () => {
   pollShadowfaxTracking().catch(() => console.warn('[Shadowfax] Reconciliation unavailable; will retry next cycle.'))
   pollShiprocketTracking().catch(() => console.warn('[Shiprocket] Reconciliation unavailable; will retry next cycle.'))
+  syncAllShiprocketWarehouses().then(report => {
+    if (report.processed) console.info('[Shiprocket] Warehouse reconciliation', report)
+  }).catch(() => console.warn('[Shiprocket] Warehouse reconciliation unavailable; will retry next cycle.'))
 })
 
 const syncRecentShopifyOrders = async () => {

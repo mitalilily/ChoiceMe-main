@@ -10,6 +10,7 @@ import { courierCredentials } from '../models/schema/courierCredentials'
 import { SHIPROCKET_ENDPOINTS } from '../models/services/couriers/shiprocketEndpoints'
 import { ShiprocketApiService, ShiprocketError } from '../models/services/couriers/shiprocketApi.service'
 import { getShiprocketConfig, getShiprocketService, shiprocketEnabled, syncShiprocketCouriers } from '../models/services/shiprocketIntegration.service'
+import { shiprocketWarehouseStatus, syncAllShiprocketWarehouses } from '../models/services/shiprocketWarehouse.service'
 
 const router=Router()
 router.use(requireAuth,isAdminMiddleware)
@@ -33,6 +34,8 @@ router.use(async(req:any,res:any,next:any)=>{try{
 }catch{res.status(503).json({success:false,message:'Administrator authorization unavailable.'})}})
 router.get('/operations',handle(async(_req:any,res:any)=>res.json({success:true,data:SHIPROCKET_ENDPOINTS})))
 router.post('/sync-couriers',handle(async(_req:any,res:any)=>res.json({success:true,data:await syncShiprocketCouriers()})))
+router.get('/warehouses/status',handle(async(_req:any,res:any)=>res.json({success:true,data:await shiprocketWarehouseStatus()})))
+router.post('/warehouses/sync',handle(async(_req:any,res:any)=>res.json({success:true,data:await syncAllShiprocketWarehouses(10)})))
 router.post('/operations/:operation',multer({storage:multer.memoryStorage(),limits:{fileSize:16*1024*1024}}).single('file'),handle(async(req:any,res:any)=>{
   const spec=SHIPROCKET_ENDPOINTS.find(s=>s.id===req.params.operation)
   if(!spec)throw new ShiprocketError('Unknown Shiprocket operation.',404)

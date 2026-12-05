@@ -16,10 +16,16 @@ export const shiprocketId = (value: unknown) => {
   if (!/^[a-zA-Z0-9_-]{1,100}$/.test(id)) throw new ShiprocketError('Invalid Shiprocket identifier.', 400)
   return id
 }
+// Expose field names only, never carrier error text (which can contain PII or credentials).
+const validationFields = (data: any) => {
+  const allowed = new Set(['pickup_location','name','email','phone','address','address_2','city','state','country','pin_code'])
+  const fields = Object.keys(data?.errors || {}).filter(key => allowed.has(key))
+  return fields.length ? ` Check fields: ${fields.join(', ')}.` : ''
+}
 export function assertShiprocketResponse(data: any) {
   if (data?.success === false || data?.status === false || data?.status === 'error' ||
     (Number.isFinite(Number(data?.status_code)) && Number(data.status_code) >= 400) ||
-    (data?.errors && Object.keys(data.errors).length)) throw new ShiprocketError('Shiprocket rejected the request. Review the operation parameters.', 422)
+    (data?.errors && Object.keys(data.errors).length)) throw new ShiprocketError(`Shiprocket rejected the request. Review the operation parameters.${validationFields(data)}`, 422)
   return data
 }
 
@@ -82,7 +88,7 @@ export class ShiprocketApiService {
           return this.invoke(operation, input, true)
         }
       }
-      throw new ShiprocketError(`Shiprocket ${spec.name} failed${status === 429 ? ': rate limit reached' : ''}.`, status >= 400 && status < 500 ? status : 502, spec.method !== 'GET' && (!error.response || status >= 500))
+      throw new ShiprocketError(`Shiprocket ${spec.name} failed${status === 429 ? ': rate limit reached' : ''}.${validationFields(error.response?.data)}`, status >= 400 && status < 500 ? status : 502, spec.method !== 'GET' && (!error.response || status >= 500))
     }
   }
   couriers() { return this.invoke('couriers-list-of-couriers') }

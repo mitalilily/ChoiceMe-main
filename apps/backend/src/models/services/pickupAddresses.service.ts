@@ -6,6 +6,7 @@ import { addresses, pickupAddresses } from '../schema/pickupAddresses'
 import { DelhiveryService } from './couriers/delhivery.service'
 import { DeliveryOneService } from './couriers/deliveryone.service'
 import { EkartService } from './couriers/ekart.service'
+import { scheduleShiprocketWarehouseSync } from './shiprocketWarehouse.service'
 
 function parseCoordinate(value: string | null | undefined, fallback: number) {
   const parsed = Number(value)
@@ -104,7 +105,7 @@ function buildCourierAddress(address: CourierAddressLike | null | undefined) {
  */
 
 export async function createPickupAddressService(data: CreatePickupDto, userId: string) {
-  return await db.transaction(async (txn) => {
+  const saved = await db.transaction(async (txn) => {
     await txn.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`warehouses:${userId}`}))`)
     const [warehouseCount] = await txn.select({ count: sql<number>`count(*)::int` }).from(pickupAddresses).where(eq(pickupAddresses.userId, userId))
     if (Number(warehouseCount.count) >= 500) {
@@ -310,6 +311,8 @@ export async function createPickupAddressService(data: CreatePickupDto, userId: 
 
     return created
   })
+  scheduleShiprocketWarehouseSync(saved.id, userId)
+  return saved
 }
 /**
  * Update Pickup + optional RTO
@@ -352,7 +355,7 @@ export async function updatePickupAddressService(
     }
 
     // ✅ Start transaction for atomic updates
-    return await db.transaction(async (txn) => {
+    const saved = await db.transaction(async (txn) => {
       // ✅ Update pickup address itself
       let updatedPickup: any = null
       let originalPickup: any = null
@@ -554,6 +557,8 @@ export async function updatePickupAddressService(
 
       return pickup
     })
+    scheduleShiprocketWarehouseSync(saved.id, userId)
+    return saved
   } catch (error) {
     console.error('❌ Failed to update pickup address:', error)
     throw new Error('Failed to update pickup address')

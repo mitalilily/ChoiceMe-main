@@ -16,6 +16,7 @@
     "check:seller-shipping": "tsx src/scripts/checkSellerShippingChanges.ts",
     "check:shadowfax": "tsx src/scripts/checkShadowfax.ts",
     "check:shiprocket": "tsx src/scripts/checkShiprocket.ts",
+    "check:shiprocket-warehouses": "tsx src/scripts/checkShiprocketWarehouses.ts",
     "backfill:seller-csv": "tsx src/scripts/backfillSellerCsvExports.ts",
     "test": "echo \"Error: no test specified\" && exit 1",
     "migrate": "drizzle-kit push",

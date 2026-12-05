@@ -6,6 +6,7 @@ import { courierCredentials } from '../schema/courierCredentials'
 import { couriers } from '../schema/couriers'
 import { ShiprocketApiService, ShiprocketConfig, ShiprocketError, shiprocketAccountKey } from './couriers/shiprocketApi.service'
 import { buildShiprocketPayload, shiprocketReference } from './couriers/shiprocketPayload'
+import { resolveShiprocketBookingPickup } from './shiprocketWarehouse.service'
 export const shiprocketEnabled = () => process.env.SHIPROCKET_ENABLED !== 'false'
 export const shiprocketBookingLockPool = new Pool({ ...pool.options, max: 2, connectionTimeoutMillis: 5000, idleTimeoutMillis: 10000, allowExitOnIdle: true })
 shiprocketBookingLockPool.on('error', () => console.warn('[Shiprocket] Booking lock connection interrupted.'))
@@ -61,13 +62,7 @@ export async function placeShiprocketBooking(params:any,seller:string,email:stri
   buildShiprocketPayload(params,seller,email,'validated-pickup',reverse)
   let pickupName=''
   if(!reverse) {
-    const p=params.pickup||{}
-    const payload={pickup_location:`CM${createHash('sha256').update(`${seller}:${JSON.stringify(p)}`).digest('hex').slice(0,30)}`,name:p.name||p.warehouse_name,email:p.email||email,phone:p.phone,address:String(p.address||'').slice(0,80),address_2:String(p.address||'').slice(80),city:p.city,state:p.state,country:'India',pin_code:p.pincode}
-    const existing=await service.invoke('pickup-addresses-get-all-pickup-locations')
-    if(!(existing?.data?.shipping_address||[]).some((r:any)=>r.pickup_location===payload.pickup_location)) {
-      await shiprocketStep(service,payload.pickup_location,'pickup-address',payload,()=>service.invoke('pickup-addresses-add-a-new-pickup-location',{body:payload}),()=>({saved:true}))
-    }
-    pickupName=payload.pickup_location
+    pickupName=await resolveShiprocketBookingPickup(service,params,seller,email)
   }
   const payload=buildShiprocketPayload(params,seller,email,pickupName,reverse)
   const created=await shiprocketStep(service,reference,'order',payload,

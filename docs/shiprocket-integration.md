@@ -14,7 +14,17 @@ All 93 published request variants below are addressable through the administrato
 
 International, hyperlocal, exchange, KYC/bank, catalog/channel/inventory, financial reports and account maintenance operations are available in this admin console with documented fields. They are **not** a claim that the domestic seller form supports international/customs or hyperlocal fields. Direct account operations do not create local seller orders or debit/credit ChoiceMee wallets; use normal booking for those actions. Account-wide writes affect real production data and require explicit action-time acknowledgement.
 
-## Verification boundaries
+## Automatic warehouse registration and edits
+
+All saved seller pickup warehouses (not just the first page) reconcile every three minutes, up to 20 pending versions per cycle. Create/edit service hooks also attempt sync **after commit**. Shiprocket downtime does not roll back a saved local warehouse. Account-wide synchronization is serialized with a separate bounded PostgreSQL connection; it does not consume the order-lock pool. Seller ownership is verified when resolving a booking's saved warehouse. Phone numbers are normalized to Indian ten-digit mobiles, warehouse contact/email wins, owner email is used only when the warehouse email is absent, and real street/second-line/landmark data is preserved across the 80-character primary street limit.
+
+The documented public pickup-address APIs are GET `/settings/company/pickup` and POST `/settings/company/addpickup`. There is **no documented endpoint for editing an existing warehouse record** in the official collection. PATCH `/orders/address/pickup` changes the pickup location selected by existing orders, not a warehouse address. We do not call it when a seller edits a warehouse, or invent a private update endpoint. Instead, normalized address/contact edits create a new immutable seller/warehouse-scoped pickup version; future bookings use that version, and existing booked shipments retain their original pickup. Local nickname-only edits do not create unnecessary carrier versions.
+
+Registrations require explicit success plus a carrier pickup ID/code, followed by a matching read-back. The durable `pickup-address-v2` journal prevents duplicate POSTs, including after a timeout or process restart. A matching GET can reconcile a lost success response. An uncertain write with no matching carrier location remains blocked for administrator review; it is never blindly retried. Carrier-side edits/removals of a registered version also require reconciliation. No carrier locations are deleted by this feature. Invalid data is reported without fabricated/padded addresses; failures expose only sanitized field names, not upstream error values or credentials.
+
+Administrator-only GET `/api/admin/couriers/shiprocket/warehouses/status` reports IDs, states and sanitized errors; POST `/warehouses/sync` processes up to ten pending versions (repeat as needed). The server CLI `node scripts/ops/sync-shiprocket-warehouses.cjs --apply` performs an explicit resumable full backfill, while omitting `--apply` reports local status only. The periodic sweep provides recovery if a post-commit hook is interrupted. It preserves rate cards, wallets, orders, other couriers and the database connection configuration.
+
+### Verification boundaries
 
 Seller NDR reattempt, address-line correction and phone correction use the Shiprocket action API and retain local action history. Destination-pincode or recipient-name changes are rejected because the documented NDR action does not support them. Bulk Shiprocket actions support reattempt/correction/return, derive the provider from merchant-owned orders, and never automatically retry carrier writes.
 
