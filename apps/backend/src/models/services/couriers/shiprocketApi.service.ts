@@ -27,7 +27,7 @@ const validationFields = (data: any) => {
   const fields = Object.keys(errors || {}).filter(key => allowed.has(key))
   const addressErrors = Array.isArray(errors?.address) ? errors.address.join(' ') : String(errors?.address || '')
   if (/house\s*no.*flat\s*no.*road\s*no/i.test(addressErrors)) {
-    return ' The warehouse address needs its real house/flat/road number. Edit the saved warehouse address, then retry. No address numbers have been invented.'
+    return ' The warehouse address needs its real house/flat/road number. Edit the saved warehouse address, then retry.'
   }
   return fields.length ? ` Check fields: ${fields.join(', ')}.` : ''
 }

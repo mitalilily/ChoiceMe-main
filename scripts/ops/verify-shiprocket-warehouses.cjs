@@ -18,9 +18,11 @@ const {buildShiprocketWarehousePayload,matchShiprocketPickup,shiprocketPickupRow
   let invalid=0
   const names=new Set(),ids=new Set()
   for(const row of rows){
-    const payload=buildShiprocketWarehousePayload(row.seller_id,row.warehouse_id,row,row.owner_email)
-    const matches=remote.filter(location=>location.pickup_location===payload.pickup_location)
     const state=states.get(row.warehouse_id)
+    let payload
+    try{payload=buildShiprocketWarehousePayload(row.seller_id,row.warehouse_id,row,row.owner_email)}
+    catch(error){if(allowInvalid&&state?.state==='invalid'){assert.ok(state.last_error);invalid++;continue}throw error}
+    const matches=remote.filter(location=>location.pickup_location===payload.pickup_location)
     if(allowInvalid&&state?.state==='invalid'&&matches.length===0){assert.ok(state.last_error,'invalid version needs an actionable error');invalid++;continue}
     assert.equal(matches.length,1,`expected one remote location for warehouse ${row.warehouse_id}`)
     assert.ok(matchShiprocketPickup(payload,matches[0]),`remote fields differ for warehouse ${row.warehouse_id}`)
