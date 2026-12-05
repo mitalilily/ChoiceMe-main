@@ -102,6 +102,10 @@ async function main() {
     const http: any = { request: async () => { throw { response: { status: 422, data: { errors: { phone: ['private-value'], 'SECRET-TOKEN': ['hidden'] }, message: 'secret' } } } } }
     await assert.rejects(new ShiprocketApiService({ token: 'mock-only' }, http).invoke('pickup-addresses-add-a-new-pickup-location'), (e: any) => e.message.includes('phone') && !JSON.stringify(e).includes('SECRET') && !e.message.includes('private-value') && !e.message.includes('secret'))
   })
+  await check('nested carrier premise-number validation is actionable without exposing raw error values', async () => {
+    const http: any = { request: async () => { throw { response: { status: 422, data: { message: JSON.stringify({ address: ['Address line 1 should have House no / Flat no / Road no. private-data'] }) } } } } }
+    await assert.rejects(new ShiprocketApiService({ token: 'mock-only' }, http).invoke('pickup-addresses-add-a-new-pickup-location'), (e: any) => e.message.includes('real house/flat/road number') && !e.message.includes('private-data'))
+  })
   console.log(`${checks} warehouse contract groups passed; no live writes or shipments.`)
 }
 main().then(() => { void pool.end(); void shiprocketBookingLockPool.end() }).catch(error => { console.error(error); process.exitCode = 1; void pool.end(); void shiprocketBookingLockPool.end() })

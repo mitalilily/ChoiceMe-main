@@ -19,7 +19,16 @@ export const shiprocketId = (value: unknown) => {
 // Expose field names only, never carrier error text (which can contain PII or credentials).
 const validationFields = (data: any) => {
   const allowed = new Set(['pickup_location','name','email','phone','address','address_2','city','state','country','pin_code'])
-  const fields = Object.keys(data?.errors || {}).filter(key => allowed.has(key))
+  let errors = data?.errors
+  // This carrier sometimes serializes its validation object inside "message".
+  if (!errors && typeof data?.message === 'string' && data.message.length < 10000) {
+    try { const parsed = JSON.parse(data.message); if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) errors = parsed } catch {}
+  }
+  const fields = Object.keys(errors || {}).filter(key => allowed.has(key))
+  const addressErrors = Array.isArray(errors?.address) ? errors.address.join(' ') : String(errors?.address || '')
+  if (/house\s*no.*flat\s*no.*road\s*no/i.test(addressErrors)) {
+    return ' The warehouse address needs its real house/flat/road number. Edit the saved warehouse address, then retry. No address numbers have been invented.'
+  }
   return fields.length ? ` Check fields: ${fields.join(', ')}.` : ''
 }
 export function assertShiprocketResponse(data: any) {

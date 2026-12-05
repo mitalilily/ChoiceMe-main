@@ -76,7 +76,7 @@ export async function ensureShiprocketWarehouseRegistration(service: ShiprocketA
   } catch (error) {
     const safe = error instanceof ShiprocketError ? error : new ShiprocketError('Warehouse synchronization interrupted.', 502, true)
     await saveState(storage, account, seller, key, warehouse, hash, payload.pickup_location,
-      safe.ambiguous || safe.statusCode === 409 ? 'uncertain' : 'failed', null, safe.message).catch(() => {})
+      safe.ambiguous || safe.statusCode === 409 ? 'uncertain' : safe.statusCode === 422 ? 'invalid' : 'failed', null, safe.message).catch(() => {})
     throw safe
   }
 }
