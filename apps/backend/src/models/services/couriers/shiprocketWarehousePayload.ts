@@ -24,13 +24,21 @@ export const isolatedShiprocketPickup = (seller: string, warehouse: string, payl
 /** Complete genuine postal address for unnumbered streets/localities. Never
  * invent a premise number or treat the PIN as one. The structured fields remain.
  * Keep the saved PIN in line 1 when the carrier's 80-character split is needed. */
-export function postalShiprocketPickup(payload: ShiprocketPickupPayload): ShiprocketPickupPayload {
+export function postalShiprocketPickup(payload: ShiprocketPickupPayload, legacySplit = false): ShiprocketPickupPayload {
   if (/[0-9]/.test(payload.address)) return payload
   const full = [payload.address + payload.address_2, payload.city, payload.state, payload.pin_code].map(clean).filter(Boolean).join(', ')
   const chars = Array.from(full)
   if (chars.length <= 80) return { ...payload, address: full, address_2: '' }
   const withoutPin = Array.from(full.slice(0, -(payload.pin_code.length + 2)))
-  const first = 80 - payload.pin_code.length - 2
+  // Optional line 2 must be blank or at least ten characters. Do not pad it:
+  // move more of the actual address there, preferably at a word boundary.
+  if (legacySplit) {
+    const first = 80 - payload.pin_code.length - 2
+    return { ...payload, address: `${withoutPin.slice(0, first).join('')}, ${payload.pin_code}`, address_2: withoutPin.slice(first).join('') }
+  }
+  let first = Math.min(80 - payload.pin_code.length - 2, withoutPin.length - 11)
+  const boundary = withoutPin.slice(0, first + 1).join('').lastIndexOf(' ')
+  if (boundary >= 10) first = Array.from(withoutPin.slice(0, first + 1).join('').slice(0, boundary)).length
   return { ...payload, address: `${withoutPin.slice(0, first).join('')}, ${payload.pin_code}`, address_2: withoutPin.slice(first).join('') }
 }
 
@@ -49,6 +57,7 @@ export function buildShiprocketWarehousePayload(seller: string, warehouse: strin
   const movePremise = !/[0-9]/.test(chars.slice(0, 80).join('')) && premise && !/\d{7}/.test(premise[0]) && (premise.index || 0) >= 80
   const carrierStreet = movePremise ? `${premise[0]}, ${street.slice(0, premise.index)}${street.slice((premise.index || 0) + premise[0].length)}`.trim() : street
   const carrierChars = Array.from(carrierStreet)
+  const firstLineLength = carrierChars.length > 80 && carrierChars.length < 91 ? carrierChars.length - 11 : 80
   const nickname = clean(row.addressNickname || row.warehouse_name)
   const suppliedName = clean(row.contactName ?? row.name ?? row.warehouse_name)
   const payload = {
@@ -57,7 +66,7 @@ export function buildShiprocketWarehousePayload(seller: string, warehouse: strin
     name: !legacy && !/\p{L}/u.test(suppliedName) && /\p{L}/u.test(nickname) ? nickname : suppliedName,
     email: clean(row.contactEmail || row.email || ownerEmail).toLowerCase(),
     phone: shiprocketPhone(row.contactPhone ?? row.phone),
-    address: carrierChars.slice(0, 80).join(''), address_2: carrierChars.slice(80).join(''),
+    address: carrierChars.slice(0, firstLineLength).join(''), address_2: carrierChars.slice(firstLineLength).join(''),
     city: clean(row.city), state: clean(row.state), country: 'India', pin_code: clean(row.pincode),
   }
   const invalid = [
@@ -102,8 +111,13 @@ export function matchShiprocketPickup(payload: ShiprocketPickupPayload, remote: 
 export function matchedShiprocketPickupVersion(payload: ShiprocketPickupPayload, remote: any): ShiprocketPickupPayload | undefined {
   const base = { ...payload, pickup_location: remote.pickup_location }
   if (matchShiprocketPickup(base, remote)) return base
+  const street = Array.from(base.address + base.address_2)
+  const oldStreet = { ...base, address: street.slice(0, 80).join(''), address_2: street.slice(80).join('') }
+  if (matchShiprocketPickup(oldStreet, remote)) return oldStreet
   const postal = postalShiprocketPickup(base)
-  return matchShiprocketPickup(postal, remote) ? postal : undefined
+  if (matchShiprocketPickup(postal, remote)) return postal
+  const oldPostal = postalShiprocketPickup(base, true)
+  return matchShiprocketPickup(oldPostal, remote) ? oldPostal : undefined
 }
 
 export function confirmedShiprocketPickup(payload: ShiprocketPickupPayload, result: any) {

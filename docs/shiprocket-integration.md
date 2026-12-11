@@ -44,6 +44,9 @@ live previously-rejected warehouse was accepted with exact read-back using this
 format. Existing exact street-only registrations continue working. Short but real
 localities can meet the carrier's address-length requirement through the complete
 postal form; blank or fewer-than-three-character streets still fail validation.
+Nonblank secondary lines contain at least ten real address characters; near-limit
+addresses are split earlier (without padding). Previously accepted postal splits
+remain valid for read-back and bookings, preventing unnecessary re-registration.
 Unchanged invalid versions are not hammered every cycle;
 an operator can run the backed-up `reconcile-shiprocket-warehouses.cjs --apply` once
 with CHOICEMEE_WAREHOUSE_BACKUP set to a new private absolute file path to revalidate

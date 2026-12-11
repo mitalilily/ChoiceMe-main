@@ -88,10 +88,23 @@ async function main() {
     assert.equal(p.address,'Lalbazar');assert.equal(postal.pin_code,p.pin_code)
     const long=postalShiprocketPickup({...p,address:'Genuine locality '.repeat(5),address_2:'Near the saved market'})
     assert.ok(Array.from(long.address).length<=80);assert.ok(long.address.endsWith(', 110004'))
+    assert.ok(Array.from(long.address_2.trim()).length>=10)
     assert.ok((long.address+long.address_2).includes('Near the saved market'))
     assert.ok(matchedShiprocketPickupVersion(p,{...postal,id:123}))
     assert.equal(matchedShiprocketPickupVersion(p,{...postal,id:123,pin_code:'110011'}),undefined)
     assert.equal(matchedShiprocketPickupVersion(p,{...postal,id:123,city:'Another city'}),undefined)
+  })
+  await check('boundary-length addresses never create a one-to-nine-character secondary line or pad fake text', () => {
+    for(let size=81;size<90;size++){
+      const street=`House 42 ${'X'.repeat(size-9)}`
+      const p=buildShiprocketWarehousePayload(seller,warehouse,{...source,addressLine1:street,addressLine2:'',landmark:''},'seller@example.test')
+      assert.equal(p.address+p.address_2,street);assert.ok(Array.from(p.address).length<=80);assert.ok(p.address_2.trim().length>=10)
+    }
+    const p={...payload,address:'Genuine locality '.repeat(3),address_2:'',city:'Srinagar',state:'Jammu and Kashmir',pin_code:'190001'}
+    const postal=postalShiprocketPickup(p)
+    assert.ok(postal.address.length<=80);assert.ok(!postal.address_2||postal.address_2.trim().length>=10)
+    const previous=postalShiprocketPickup(p,true)
+    assert.ok(matchedShiprocketPickupVersion(p,{...previous,id:123}),'previous accepted postal splits remain readable')
   })
   await check('only genuine supplied coordinate pairs are sent and verified', () => {
     const geo = buildShiprocketWarehousePayload(seller, warehouse, { ...source, latitude: '28.6', longitude: '77.2' }, 'seller@example.test')
@@ -103,7 +116,8 @@ async function main() {
   await check('Unicode street is split at 80 characters without truncation or broken surrogate pairs', () => {
     const street = '🏠'.repeat(90)
     const p = buildShiprocketWarehousePayload(seller, warehouse, { ...source, addressLine1: street, addressLine2: '', landmark: '' }, 'seller@example.test')
-    assert.equal(Array.from(p.address).length, 80); assert.equal(p.address + p.address_2, street)
+    assert.ok(Array.from(p.address).length <= 80); assert.equal(p.address + p.address_2, street)
+    assert.ok(Array.from(p.address_2).length >= 10)
   })
   await check('invalid details rejected before transport without fabricating data', () => {
     for (const delta of [{ contactPhone: '123' }, { pincode: '000000' }, { contactName: '', addressNickname: '' }, { city: '' }, { country: 'USA' }, { addressLine1: 'A', addressLine2: '', landmark: '' }]) {
