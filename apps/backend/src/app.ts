@@ -39,7 +39,7 @@ import courierRoutes from './routes/courier.routes'
 import shadowfaxRoutes from './routes/shadowfax.routes'
 import shiprocketApiRoutes from './routes/shiprocketApi.routes'
 import { shiprocketWebhookHandler } from './controllers/webhooks/shiprocket.webhook'
-import { shadowfaxWebhookHandler } from './controllers/webhooks/shadowfax.webhook'
+import { shadowfaxWebhookHandler, shadowfaxStagingWebhookHandler } from './controllers/webhooks/shadowfax.webhook'
 import courierPriorityRoutes from './routes/courierPriority.routes'
 import dashboardRoutes from './routes/dashboard.routes'
 import employeeRoutes from './routes/employee.routes'
@@ -222,6 +222,8 @@ app.use('/api/admin/couriers/shadowfax', shadowfaxRoutes)
 app.use('/api/admin/couriers/shiprocket', shiprocketApiRoutes)
 app.post('/api/webhooks/carrier-events', shiprocketWebhookHandler)
 app.post('/api/webhooks/shadowfax', shadowfaxWebhookHandler)
+app.post('/api/webhooks/shadowfax/production', shadowfaxWebhookHandler)
+app.post('/api/webhooks/shadowfax/staging', shadowfaxStagingWebhookHandler)
 app.use('/api/admin/zones', zoneRoutes)
 app.use('/api/admin/b2b', b2bAdminRoutes)
 app.use('/api/notifications', notificationRoutes)

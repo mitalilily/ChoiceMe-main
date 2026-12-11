@@ -88,6 +88,7 @@ if [ -f "$STAGE/backend/migration_add_shiprocket.sql" ]; then BASE_URL=http://12
 if [ -f "$STAGE/backend/migration_add_shadowfax.sql" ]; then
   BASE_URL=http://127.0.0.1:5013 node "$SOURCE/scripts/ops/verify-shadowfax-release.cjs"
   node "$SOURCE/scripts/ops/verify-shadowfax-rates.cjs"
+  node "$SOURCE/scripts/ops/verify-shadowfax-webhook-storage.cjs"
 fi
 
 sed 's#proxy_pass http://127.0.0.1:5012;#proxy_pass http://127.0.0.1:5013;#' "$BACKUP/nginx.conf" > "$BACKUP/nginx-candidate.conf"

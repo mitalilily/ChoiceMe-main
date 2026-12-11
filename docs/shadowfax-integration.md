@@ -1,6 +1,6 @@
 # Shadowfax forward and reverse APIs
 
-Status (November 21, 2026): the token-only admin card and B2C pricing/catalog changes are deployed. The supplied production token is saved, and forward/reverse read-only production rate calls passed. Booking remains intentionally inactive; shipment/callback/POD end-to-end verification is still pending. No real shipment was created. Existing couriers retain their configuration and billing behavior.
+Status (December 11, 2026): the production token passes read-only serviceability and forward/reverse rate requests. Basic-plan direct Shadowfax (ID 101, provider `shadowfax`) pricing is database-backed. This release adds shared environment-specific Basic Auth webhook receivers and supports authorized activation with three-minute polling while carrier-side webhook registration is pending. No real shipment has been created for verification; carrier-origin callback delivery and shipment/POD end-to-end verification remain separate checks. Existing couriers retain their configuration and billing behavior.
 
 ## Credential card and rate-card setup
 
@@ -84,18 +84,34 @@ Operator JSON fields: `payload` for raw staging booking/update; `awbNumber` for 
 
 ## Callbacks
 
-Register HTTPS `https://api.choicemee.in/api/webhooks/shadowfax` and custom header `x-shadowfax-webhook-secret` with Shadowfax. Forward, reverse-to-seller, reverse-to-warehouse, staging and production registrations are separate carrier-side tasks. Configure `awb_number`, `status_id`, `status`, `last_updated_iso` (or `event_timestamp`), and `current_location`. This contract must be agreed with the account manager because callback schemas are client-specific.
+Use these HTTPS POST URLs with **Basic Auth**, the same URL across every portal category within its environment:
 
-Authentication is constant-time; an unconfigured secret fails closed. Events are matched only to unique local Shadowfax AWBs, durably deduplicated before HTTP 200, then reconciled against authenticated tracking. Unknown test AWBs do not mutate orders. Inactive integrations do not poll Shadowfax. Carrier callbacks are not assumed to have reliable retries.
+| Portal environment | Client Push URL |
+| --- | --- |
+| Production | `https://api.choicemee.in/api/webhooks/shadowfax/production` |
+| Staging | `https://api.choicemee.in/api/webhooks/shadowfax/staging` |
+
+FWD Marketplace, FWD Warehouse, Return Seller, Return Origin, Seller Delivery and Invoice still need separate carrier-side registrations; they can all reuse their environment's URL. The legacy `/api/webhooks/shadowfax` URL remains a production alias and retains `x-shadowfax-webhook-secret` compatibility where previously configured. Basic Auth username/password are stored only in server configuration, never source control or API responses:
+
+- Production: `SHADOWFAX_WEBHOOK_USERNAME`, `SHADOWFAX_WEBHOOK_PASSWORD`.
+- Staging: `SHADOWFAX_STAGING_WEBHOOK_USERNAME`, `SHADOWFAX_STAGING_WEBHOOK_PASSWORD`. No production-secret fallback.
+
+Both the documented default `event` status code and custom `status_id` payloads are retained. Valid objects/batches (up to 100 events, within the JSON body limit) enter the private `choicemee_shadowfax_webhook_inbox` before HTTP 200. Stable, environment-scoped event hashes deduplicate retries. HTTP 401 rejects wrong/missing authentication, 400 rejects malformed events, and 503 reports failed durable storage; a health HTTP 200 is not evidence of successful carrier delivery.
+
+**Staging never updates production orders**, even when its AWB matches a live one. Production tracking events match only a unique local Shadowfax AWB. Unknown, cross-carrier and ambiguous AWBs remain isolated; a bounded matcher retries unknown AWBs to handle callbacks arriving before a booking transaction commits. Matched events trigger authenticated carrier tracking reconciliation, using the existing history, merchant `tracking.updated` webhook, Shopify and notification pipeline. The three-minute sweep remains a fallback before carrier registration and after missed callbacks. Webhook receipt does not directly trust an incoming status or perform a carrier booking.
+
+Invoice/custom payloads are durably accepted and available to administrators at GET `/api/admin/couriers/shadowfax/webhook-receipts?environment=production` and GET `/webhook-receipts/{event_key}` below the same admin prefix. **They are `needs_review`, not automatic billing/settlement entries**: the portal's invoice payload contract has not been supplied or published in the reviewed forward/reverse callback documentation. Never invent charges or change wallets from an unverified invoice payload. Raw request headers, passwords, tokens and pickup OTPs are not stored in the inbox or application logs.
+
+Receiver unit/HTTP tests: `npm run check:shadowfax-webhooks`. `scripts/ops/verify-shadowfax-webhook-storage.cjs` exercises real PostgreSQL durability/idempotency/environment isolation and cross-carrier matching using a private temporary orders table inside one confirmed rolled-back transaction. It never inserts a real order, commits QA receipts or contacts a carrier.
 
 ## Safety / activation checklist
 
-1. Keep `SHADOWFAX_ENABLED` unset/false for this release. Existing database URL, relay, credentials and other couriers must not change.
+1. Keep `SHADOWFAX_ENABLED` unset/false unless activation is explicitly authorized. Existing database URL, relay, carrier tokens and other couriers must not change.
 2. Apply `apps/backend/migration_add_shadowfax.sql` with the existing database connection. It adds two private operational journals, a partial index, and a disabled B2C catalog entry only. The reviewed deployment script applies it idempotently. Do not run destructive schema synchronization.
-3. Add staging credentials through the admin configuration API, or environment keys `SHADOWFAX_API_BASE`, `SHADOWFAX_API_TOKEN` (or `SHADOWFAX_CLIENT_ID` + `SHADOWFAX_CLIENT_SECRET`), and `SHADOWFAX_WEBHOOK_SECRET`. Database-stored values take precedence. Default base is `https://dale.staging.shadowfax.in/api`.
+3. Add staging carrier credentials through the admin configuration API, or environment keys `SHADOWFAX_API_BASE`, `SHADOWFAX_API_TOKEN` (or `SHADOWFAX_CLIENT_ID` + `SHADOWFAX_CLIENT_SECRET`). Database-stored values take precedence. Default base is `https://dale.staging.shadowfax.in/api`. Callback Basic Auth configuration is independent of the carrier's API credentials; staging callback receipt does not require changing the active production API token.
 4. Run staging create/cancel/update/track/bulk/rates/serviceability/label/POD/escalation/AWB tests and confirm actual account callback mappings. Contract fixtures are not a substitute for this gate.
 5. Configure agreed seller forward/reverse rate cards for internal ID 101 using existing pricing administration. Current workflow mapping is Marketplace + Regular, return-to-seller; Warehouse/D2D/MPS/Surface fulfillment variants are not exposed by the current seller form. The low-level operator tools accept documented raw payloads where supported. QC is explicit per SKU and defaults off in the workflow mapper.
-6. With confirmed production credentials, production callback registrations and verified rates, switch the base to `https://dale.shadowfax.in/api`, enable the Shadowfax catalog entry, and set `SHADOWFAX_ENABLED=true` on the server. A staging URL or missing webhook secret cannot activate live booking. Credentials alone never activate it.
+6. With confirmed production credentials and verified rates, use the production base, enabled Shadowfax catalog entry and `SHADOWFAX_ENABLED=true`. The receiver must have complete production Basic Auth or a legacy callback secret. Prefer confirmed carrier-side callback registrations; if the owner explicitly accepts activation before registration, retain the polling fallback and clearly report pending carrier-origin verification. Credentials alone never activate booking. `scripts/ops/configure-shadowfax-webhooks.cjs` accepts credentials as JSON on stdin, defaults to dry-run, and with `--apply` backs up and updates only the five named Shadowfax keys in shared `backend.env` and the app's `.env.production` override (created with only these keys if absent). It asserts all unrelated parsed settings, including the shared database URL, are unchanged. The reviewed rollout preserves the existing PM2 runtime environment; newly introduced keys are loaded from the override file on restart.
 7. Conduct a separately authorized real shipment test and verify AWB, carrier acceptance, pickup, label, wallet, tracking, cancellation/refund and COD settlement. Implementation did not exercise real courier funds or customer pickups.
 
 Reservations use seller-scoped hashed order IDs and survive restarts and credential rotation. Carrier HTTP-200 business failures are rejected. Ambiguous timeouts/malformed booking results block blind retries permanently: operators must reconcile the original carrier order and the journal before proceeding. Never delete an uncertain reservation merely because 30 minutes passed. No automatic cross-carrier fallback follows a possibly accepted booking.

@@ -2,12 +2,13 @@ import { Router } from 'express'
 import { eq } from 'drizzle-orm'
 import { requireAuth } from '../middlewares/requireAuth'
 import { isAdminMiddleware } from '../middlewares/isAdmin'
-import { db } from '../models/client'
+import { db, pool } from '../models/client'
 import { courierCredentials } from '../models/schema/courierCredentials'
 import { b2c_orders } from '../models/schema/b2cOrders'
 import { getShadowfaxConfig, getShadowfaxService, placeShadowfaxBooking, shadowfaxEnabled } from '../models/services/shadowfaxIntegration.service'
 import { shadowfaxOrderId } from '../models/services/couriers/shadowfaxPayload'
 import { SHADOWFAX_BASES, ShadowfaxDirection, ShadowfaxError, shadowfaxBase } from '../models/services/couriers/shadowfax.service'
+import { shadowfaxWebhookBasicCredentials } from '../models/services/couriers/shadowfaxWebhook'
 
 const router = Router()
 router.use(requireAuth, isAdminMiddleware)
@@ -25,7 +26,14 @@ router.get('/configuration', handle(async (_req, res) => {
     enabled: shadowfaxEnabled(), apiBase: config.apiBase,
     hasApiToken: !!config.apiKey, hasOAuthCredentials: !!(config.clientId && config.password),
     hasWebhookSecret: !!config.webhookSecret,
-    callbackUrl: 'https://api.choicemee.in/api/webhooks/shadowfax',
+    hasWebhookAuth: !!config.webhookSecret || shadowfaxWebhookBasicCredentials('production').configured,
+    hasStagingWebhookAuth: shadowfaxWebhookBasicCredentials('staging').configured,
+    callbackUrl: 'https://api.choicemee.in/api/webhooks/shadowfax/production',
+    callbackUrls: {
+      production: 'https://api.choicemee.in/api/webhooks/shadowfax/production',
+      staging: 'https://api.choicemee.in/api/webhooks/shadowfax/staging',
+    },
+    callbackAuthentication: 'Basic Auth',
     callbackSecretHeader: 'x-shadowfax-webhook-secret',
   } })
 }))
@@ -47,6 +55,24 @@ router.put('/configuration', handle(async (req, res) => {
   if (existing) await db.update(courierCredentials).set(values).where(eq(courierCredentials.provider, 'shadowfax'))
   else await db.insert(courierCredentials).values(values)
   res.json({ success: true, message: 'Shadowfax configuration saved. Booking activation is unchanged.' })
+}))
+
+// Operator review for invoice/custom payloads; never perform financial writes from unverified schemas.
+router.get('/webhook-receipts', handle(async (req, res) => {
+  const environment = String(req.query.environment || 'production')
+  if (!['production', 'staging'].includes(environment)) throw new ShadowfaxError('Invalid webhook environment.', 400)
+  const result = await pool.query(`SELECT event_key, environment, category, awb_number, disposition, received_at, processed_at
+    FROM choicemee_shadowfax_webhook_inbox WHERE environment=$1 ORDER BY received_at DESC LIMIT 100`, [environment])
+  res.setHeader('Cache-Control', 'no-store')
+  res.json({ success: true, data: result.rows })
+}))
+
+router.get('/webhook-receipts/:eventKey', handle(async (req, res) => {
+  if (!/^[a-f0-9]{64}$/.test(req.params.eventKey)) throw new ShadowfaxError('Invalid receipt key.', 400)
+  const result = await pool.query(`SELECT * FROM choicemee_shadowfax_webhook_inbox WHERE event_key=$1`, [req.params.eventKey])
+  if (!result.rows.length) throw new ShadowfaxError('Webhook receipt not found.', 404)
+  res.setHeader('Cache-Control', 'no-store')
+  res.json({ success: true, data: result.rows[0] })
 }))
 
 /** Operator API tools. Raw test booking is staging-only; production uses the normal billed flow. */

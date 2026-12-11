@@ -4,6 +4,7 @@ import { Pool } from 'pg'
 import { db, pool } from '../client'
 import { courierCredentials } from '../schema/courierCredentials'
 import { ShadowfaxConfig, ShadowfaxDirection, ShadowfaxError, ShadowfaxService, SHADOWFAX_BASES, shadowfaxBase } from './couriers/shadowfax.service'
+import { shadowfaxWebhookBasicCredentials } from './couriers/shadowfaxWebhook'
 
 export const shadowfaxEnabled = () => process.env.SHADOWFAX_ENABLED === 'true'
 
@@ -31,8 +32,9 @@ export async function getShadowfaxService(liveBooking = false) {
   if (liveBooking && !shadowfaxEnabled()) throw new ShadowfaxError('Shadowfax booking is disabled until onboarding is complete.', 503)
   const config = await getShadowfaxConfig()
   if (!config.apiKey && !(config.clientId && config.password)) throw new ShadowfaxError('Shadowfax credentials are not configured.', 503)
-  if (liveBooking && (shadowfaxBase(config.apiBase) !== SHADOWFAX_BASES.production || !config.webhookSecret)) {
-    throw new ShadowfaxError('Production Shadowfax credentials and webhook secret are required for live booking.', 503)
+  if (liveBooking && (shadowfaxBase(config.apiBase) !== SHADOWFAX_BASES.production ||
+    (!config.webhookSecret && !shadowfaxWebhookBasicCredentials('production').configured))) {
+    throw new ShadowfaxError('Production Shadowfax credentials and callback authentication are required for live booking.', 503)
   }
   return new ShadowfaxService(config)
 }

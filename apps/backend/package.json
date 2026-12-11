@@ -15,6 +15,7 @@
     "check:storage-object-key": "tsx src/scripts/checkStorageObjectKey.ts",
     "check:seller-shipping": "tsx src/scripts/checkSellerShippingChanges.ts",
     "check:shadowfax": "tsx src/scripts/checkShadowfax.ts",
+    "check:shadowfax-webhooks": "tsx src/scripts/checkShadowfaxWebhooks.ts",
     "check:shiprocket": "tsx src/scripts/checkShiprocket.ts",
     "check:shiprocket-warehouses": "tsx src/scripts/checkShiprocketWarehouses.ts",
     "backfill:seller-csv": "tsx src/scripts/backfillSellerCsvExports.ts",

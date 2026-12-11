@@ -22,6 +22,26 @@ CREATE TABLE IF NOT EXISTS choicemee_shadowfax_callbacks (
 );
 CREATE INDEX IF NOT EXISTS choicemee_shadowfax_callbacks_pending_idx
   ON choicemee_shadowfax_callbacks(received_at) WHERE processed_at IS NULL;
+-- Universal authenticated inbox. Staging/invoices never enter production tracking/billing.
+CREATE TABLE IF NOT EXISTS choicemee_shadowfax_webhook_inbox (
+  event_key text PRIMARY KEY,
+  environment text NOT NULL CHECK (environment IN ('production','staging')),
+  category text NOT NULL CHECK (category IN ('tracking','invoice','unclassified')),
+  awb_number text,
+  order_id uuid,
+  disposition text NOT NULL CHECK (disposition IN ('staged','needs_review','pending_tracking','ambiguous','unmatched','processed')),
+  payload jsonb NOT NULL,
+  received_at timestamptz NOT NULL DEFAULT now(),
+  processed_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS choicemee_shadowfax_inbox_pending_idx
+  ON choicemee_shadowfax_webhook_inbox(received_at)
+  WHERE environment='production' AND disposition IN ('pending_tracking','unmatched');
+-- Operational polling cursor, separate from customer order timestamps and financial records.
+CREATE TABLE IF NOT EXISTS choicemee_shadowfax_tracking_polls (
+  order_id uuid PRIMARY KEY,
+  last_attempt_at timestamptz NOT NULL DEFAULT now()
+);
 -- A disabled catalog entry is not a usable shipping option. No rate cards are invented.
 INSERT INTO couriers (id, name, "serviceProvider", "isEnabled", business_type)
 VALUES (101, 'Shadowfax', 'shadowfax', false, '["b2c"]'::jsonb)

@@ -37,7 +37,18 @@ const client = new Client({ connectionString: process.env.DATABASE_URL,
     const unavailable = await request('/api/admin/couriers/shadowfax/forward/track', admin, 'POST', { awbNumber: 'SFTEST123' })
     assert.equal(unavailable.status, data.hasApiToken || data.hasOAuthCredentials ? 404 : 503, 'Unknown order must fail locally without a carrier call')
     const callback = await request('/api/webhooks/shadowfax', null, 'POST', { awb_number: 'SFTEST123' })
-    assert.equal(callback.status, data.hasWebhookSecret ? 401 : 503, 'Unauthenticated callbacks must not accept events')
+    assert.equal(callback.status, data.hasWebhookAuth ? 401 : 503, 'Unauthenticated callbacks must not accept events')
+    for (const environment of ['production', 'staging']) {
+      const response = await request(`/api/webhooks/shadowfax/${environment}`, null, 'POST', { awb_number: 'SFTEST123' })
+      assert.equal(response.status, (environment === 'production' ? data.hasWebhookAuth : data.hasStagingWebhookAuth) ? 401 : 503)
+    }
+    const inboxRoute = '/api/admin/couriers/shadowfax/webhook-receipts'
+    assert.equal((await request(inboxRoute)).status, 401)
+    assert.equal((await request(inboxRoute, seller)).status, 403)
+    assert.equal((await request(inboxRoute, admin)).status, 200)
+    assert.equal((await request(inboxRoute + '?environment=invalid', admin)).status, 400)
+    assert.equal(typeof data.hasWebhookAuth, 'boolean')
+    assert.equal(typeof data.hasStagingWebhookAuth, 'boolean')
     const credentialRoute = '/api/admin/couriers/credentials/shadowfax'
     assert.equal((await request(credentialRoute, null, 'PUT', { productionToken: 'invalid' })).status, 401)
     assert.equal((await request(credentialRoute, seller, 'PUT', { productionToken: 'invalid' })).status, 403)
