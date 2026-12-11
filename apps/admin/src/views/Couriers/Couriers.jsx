@@ -13,6 +13,7 @@ import {
   HStack,
   IconButton,
   Input,
+  Image,
   InputGroup,
   InputLeftElement,
   Popover,
@@ -41,13 +42,15 @@ import {
 } from 'hooks/useCouriers'
 import { useDebounce } from 'hooks/useDebounce'
 import { useState } from 'react'
+import { getCourierDisplayName } from 'utils/courierDisplay'
+import { isIndiaPostCourier } from 'utils/carrierBranding'
 
 import { GenericTable } from 'views/Dashboard/Tables/components/GenericTable'
 
 const providerOptions = [
   { value: 'deliveryone', label: 'Delhivery' },
   { value: 'shadowfax', label: 'Shadowfax' },
-  { value: 'shiprocket', label: 'Shiprocket' },
+  { value: 'shiprocket', label: 'Carrier Network' },
 ]
 
 const providerLabels = providerOptions.reduce((acc, option) => {
@@ -86,6 +89,7 @@ const Couriers = () => {
   ]
 
   const renderers = {
+    name: (_, row) => <HStack>{isIndiaPostCourier(row) && <Image src="/logo/integrations/india-post.png" alt="" boxSize="32px" objectFit="contain" />}<Text>{getCourierDisplayName(row)}</Text></HStack>,
     serviceProvider: (value) => providerLabels[value] || value,
     isEnabled: (value) => (
       <Text fontWeight="semibold" color={value ? 'green.500' : 'red.500'}>
@@ -386,7 +390,7 @@ const Couriers = () => {
                   <PopoverCloseButton onClick={() => setOpenPopoverId(null)} />
                   <PopoverHeader fontSize="sm">Confirm Delete</PopoverHeader>
                   <PopoverBody fontSize="sm">
-                    Are you sure you want to delete <b>{row.name}</b>?
+                    Are you sure you want to delete <b>{getCourierDisplayName(row)}</b>?
                   </PopoverBody>
                   <PopoverFooter display="flex" justifyContent="flex-end" gap={2}>
                     <Button size="xs" onClick={() => setOpenPopoverId(null)}>

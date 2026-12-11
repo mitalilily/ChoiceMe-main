@@ -234,7 +234,7 @@ export async function shiprocketWarehouseStatus() {
       if (payloadHash(buildShiprocketWarehousePayload(row.seller_id, row.warehouse_id, row, row.owner_email)) !== row.payload_hash) state = 'pending'
     } catch { state = 'invalid' }
     return { warehouse_id: row.warehouse_id, seller_id: row.seller_id, state, pickup_location: row.pickup_location,
-      remote_id: row.remote_id, last_error: row.last_error, updated_at: row.synced_at }
+      remote_id: row.remote_id, last_error: typeof row.last_error === 'string' ? row.last_error.replace(/\bShiprocket\b/gi, 'Carrier') : row.last_error, updated_at: row.synced_at }
   })
   return { total: warehouses.length, counts: warehouses.reduce((counts: any, row: any) => ({ ...counts, [row.state]: (counts[row.state] || 0) + 1 }), {}), warehouses }
 }

@@ -5,6 +5,7 @@ import { b2c_orders } from '../schema/b2cOrders'
 import { userProfiles } from '../schema/userProfile'
 import { users } from '../schema/users'
 import { uniqueShipments } from '../../utils/shipmentIdentity'
+import { publicCourierName } from '../../utils/carrierBranding'
 
 // Export one database snapshot rather than concatenating changing list pages.
 export async function getSellerOrderExport(
@@ -146,6 +147,7 @@ export async function getSellerOrderExport(
       return rows.map((row) => ({
         ...Object.fromEntries(fields.map((key) => [key, (row as Record<string, any>)[key]])),
         merchantName: sellerName,
+        courier_partner: ('integration_type' in row && row.integration_type === 'shiprocket') ? publicCourierName(row) : row.courier_partner,
       }))
     },
     { isolationLevel: 'repeatable read', accessMode: 'read only' },

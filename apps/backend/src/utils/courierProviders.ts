@@ -7,7 +7,7 @@ export const VISIBLE_SERVICE_PROVIDERS = ['deliveryone', 'shadowfax', 'shiprocke
 export type VisibleServiceProvider = (typeof VISIBLE_SERVICE_PROVIDERS)[number]
 
 export const SERVICE_PROVIDER_LABELS: Record<string, string> = {
-  shiprocket: 'Shiprocket',
+  shiprocket: 'Carrier Network',
   shadowfax: 'Shadowfax',
   delhivery: 'Delhivery',
   deliveryone: 'Delhivery',

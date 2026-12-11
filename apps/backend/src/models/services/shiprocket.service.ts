@@ -44,7 +44,9 @@ import {
   normalizePickupDetails,
 } from './invoiceHelpers'
 import { generateInvoicePDF, Product } from './invoice.service'
-import { downloadAndUploadToR2, presignDownload, presignUpload } from './upload.service'
+import { downloadAndUploadToR2, presignDownload, presignUpload, uploadBufferToR2 } from './upload.service'
+import { buildCarrierManifestPdfBuffer } from './carrierManifest.service'
+import { publicCourierName } from '../../utils/carrierBranding'
 import { createWalletTransaction } from './wallet.service'
 import { walletOfUser } from './walletTopupService'
 import { resolveInvoiceNumber } from './invoiceNumber.service'
@@ -2981,7 +2983,8 @@ export const fetchAvailableCouriersWithRates = async (
     combined = combined.sort(compareBookableFirst)
 
     // Cache the final combined list before returning
-    return combined
+    return combined.map((courier: any) => courier.integration_type === 'shiprocket'
+      ? { ...courier, displayName: publicCourierName(courier) } : courier)
   } catch (error: any) {
     console.error('Error fetching combined courier rates:', error.message)
     throw new Error('Failed to fetch combined courier rates')
@@ -5722,6 +5725,18 @@ const createB2CShipmentServiceImpl = async (
       }
 
       // 🧾 Download CourierCart label URL and save to R2, or generate platform label
+      if (integrationType === 'shiprocket') {
+        // This is document generation only: never retry an accepted carrier booking.
+        try {
+          const key = await generateLabelForOrder(newOrder, userId, tx)
+          if (key) {
+            await tx.update(b2c_orders).set({ label: key, updated_at: new Date() }).where(eq(b2c_orders.id, newOrder.id))
+            ;(newOrder as any).label = key
+          }
+        } catch (error) {
+          console.warn('[Carrier] Shipment booked; branded label regeneration needs review. Do not rebook.', { orderId: newOrder.id })
+        }
+      }
       if (params.integration_type === 'couriercart' || !params.integration_type) {
         try {
           const [freshOrder] = await tx
@@ -6738,12 +6753,15 @@ export const generateManifestService = async (params: {
           const fullOrders:any[] = []
           for (const order of orders) { const [full] = await tx.select().from(b2c_orders).where(eq(b2c_orders.id,order.id)); if(full)fullOrders.push(full) }
           const shipmentIds=fullOrders.map(order=>Number(order.shipment_id))
-          if(shipmentIds.some(id=>!Number.isSafeInteger(id)||id<=0))throw new HttpError(422,'Shiprocket shipment identifiers are missing; reconcile the selected orders.')
+          if(shipmentIds.some(id=>!Number.isSafeInteger(id)||id<=0))throw new HttpError(422,'Carrier shipment identifiers are missing; reconcile the selected orders.')
           const response=await (await getShiprocketService()).invoke('labels-manifests-invoice-generate-manifest',{body:{shipment_id:shipmentIds}})
-          if(Number(response.status)!==1||typeof response.manifest_url!=='string'||!response.manifest_url.startsWith('https://'))throw new HttpError(502,'Shiprocket manifest was not confirmed.')
-          // The remote action succeeded; retain its URL without booking another shipment.
-          for(const order of fullOrders)await tx.update(b2c_orders).set({manifest:response.manifest_url,manifest_error:null,updated_at:new Date()}).where(eq(b2c_orders.id,order.id))
-          return {manifest_id:shipmentIds.join('-'),manifest_url:response.manifest_url,manifest_key:response.manifest_url}
+          if(Number(response.status)!==1||typeof response.manifest_url!=='string'||!response.manifest_url.startsWith('https://'))throw new HttpError(502,'Carrier manifest was not confirmed.')
+          // Publish our neutral handover copy only after the carrier confirms manifesting.
+          const buffer = await buildCarrierManifestPdfBuffer(fullOrders)
+          const stored = await uploadBufferToR2({buffer,filename:'handover-manifest.pdf',contentType:'application/pdf',userId:fullOrders[0].user_id,folderKey:'manifests'})
+          const signed = await presignDownload(stored.key)
+          for(const order of fullOrders)await tx.update(b2c_orders).set({manifest:stored.key,manifest_error:null,updated_at:new Date()}).where(eq(b2c_orders.id,order.id))
+          return {manifest_id:shipmentIds.join('-'),manifest_url:Array.isArray(signed)?signed[0]:signed,manifest_key:stored.key}
         }
 
         if (integrationType === 'xpressbees' || integrationType === 'ekart') {
@@ -10522,9 +10540,9 @@ export const requestB2CPickupByOrderIdService = async (
     order.integration_type || order.courier_partner || '',
   )
   if (providerKey === 'shiprocket') {
-    if (!order.awb_number || !Number(order.shipment_id)) throw new HttpError(422,'A Shiprocket shipment and AWB are required before pickup.')
+    if (!order.awb_number || !Number(order.shipment_id)) throw new HttpError(422,'A carrier shipment and AWB are required before pickup.')
     const response = await (await getShiprocketService()).invoke('couriers-request-for-shipment-pickup',{body:{shipment_id:[Number(order.shipment_id)],status:'retry',...(params.pickup_date?{pickup_date:[params.pickup_date]}:{})}})
-    if(Number(response.pickup_status)!==1)throw new HttpError(502,'Shiprocket pickup has not been confirmed. Reconcile before retrying.')
+    if(Number(response.pickup_status)!==1)throw new HttpError(502,'Carrier pickup has not been confirmed. Reconcile before retrying.')
     await db.update(b2c_orders).set({pickup_status:'scheduled',pickup_error:null,updated_at:new Date()}).where(eq(b2c_orders.id,order.id))
     return {order_id:order.id,awb_number:order.awb_number,pickup_status:'scheduled',provider:'shiprocket',data:response}
   }

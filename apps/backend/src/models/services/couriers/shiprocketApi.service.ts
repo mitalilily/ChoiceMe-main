@@ -4,7 +4,7 @@ import { SHIPROCKET_ENDPOINTS, ShiprocketOperation } from './shiprocketEndpoints
 
 export type ShiprocketConfig = { email?: string; password?: string; token?: string; webhookSecret?: string }
 export class ShiprocketError extends Error {
-  constructor(message: string, public statusCode = 502, public ambiguous = false) { super(message); this.name = 'ShiprocketError' }
+  constructor(message: string, public statusCode = 502, public ambiguous = false) { super(message.replace(/\bShiprocket\b/gi, 'Carrier')); this.name = 'ShiprocketError' }
 }
 type Input = { path?: Record<string, string | number>; query?: Record<string, any>; body?: any; file?: { buffer: Buffer; name: string; mime?: string } }
 const tokens = new Map<string, { token: string; expires: number }>()

@@ -21,6 +21,7 @@ test('Shiprocket card uses blank credentials and separates account tools from se
   expect(host.querySelector('#shiprocket-email').placeholder).toBe('api@example.test')
   expect(host.querySelector('button').disabled).toBe(true)
   expect(host.textContent).toContain('do not debit a ChoiceMee wallet')
-  expect(host.textContent).toContain('Load / Refresh Shiprocket Couriers')
+  expect(host.textContent).toContain('Load / Refresh Couriers')
+  expect(host.textContent).not.toMatch(/shiprocket/i)
   expect(host.querySelector('select option:last-child').value).toBe('tracking-get-tracking-through-awb')
 })

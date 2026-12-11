@@ -18,7 +18,7 @@ const providerLabels = {
   delhivery: 'Delhivery',
   deliveryone: 'Delhivery',
   shadowfax: 'Shadowfax',
-  shiprocket: 'Shiprocket',
+  shiprocket: 'Carrier Network',
 }
 
 const ServiceProviders = () => {

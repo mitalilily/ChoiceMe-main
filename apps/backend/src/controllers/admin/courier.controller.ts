@@ -291,7 +291,7 @@ const getShiprocketCatalogRows = async (filters: { search?: unknown; serviceProv
   const rows = await db.select().from(couriers).where(eq(couriers.serviceProvider,'shiprocket'))
   const search = String(filters.search || '').trim().toLowerCase()
   return rows.filter(row=>!search || `${row.id} ${row.name}`.toLowerCase().includes(search)).map(row=>({ ...row,
-    displayName:`${row.name} (Shiprocket)`, service_provider:'shiprocket',
+    displayName:row.name, service_provider:'shiprocket',
     mode:/air|express/i.test(row.name)?'air':'surface', shipping_mode:/air|express/i.test(row.name)?'air':'surface' }))
 }
 

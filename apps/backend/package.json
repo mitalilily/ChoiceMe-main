@@ -5,7 +5,7 @@
   "main": "index.js",
   "scripts": {
     "dev": "nodemon --watch src --exec ts-node src/index.ts",
-    "build": "tsc",
+    "build": "tsc && node scripts/copy-brand-assets.cjs",
     "start": "node dist/index.js",
     "check:rate-apis": "node -r ts-node/register src/scripts/checkRateCalculatorApis.ts",
     "check:courier-charge": "tsx src/scripts/checkCourierChargeMath.ts",

@@ -1,3 +1,5 @@
+import { publicCourierName } from './carrierBranding'
+
 const normalizeToken = (value) =>
   String(value || '')
     .trim()
@@ -64,18 +66,18 @@ const getDeliveryOneDisplayName = (courierOrName) => {
 
 export const getCourierDisplayName = (courierOrName, fallback = 'N/A') => {
   if (courierOrName && typeof courierOrName !== 'string' && (courierOrName.serviceProvider || courierOrName.service_provider || courierOrName.integration_type) === 'shiprocket') {
-    return `${courierOrName.name || courierOrName.courier_name || fallback} (Shiprocket)`
+    return publicCourierName(courierOrName, fallback)
   }
   if (typeof courierOrName === 'string') {
     if (isDeliveryOneValue(courierOrName)) return getDeliveryOneDisplayName(courierOrName)
-    return courierOrName || fallback
+    return publicCourierName(courierOrName, fallback)
   }
 
   const values = getCourierValues(courierOrName)
 
   if (values.some(isDeliveryOneValue)) return getDeliveryOneDisplayName(courierOrName)
-  return courierOrName?.displayName || courierOrName?.courier_name || courierOrName?.name || fallback
+  return publicCourierName(courierOrName, fallback)
 }
 
 export const getProviderDisplayName = (provider, fallback = 'Not selected') =>
-  isDeliveryOneValue(provider) ? 'Delhivery' : provider === 'shadowfax' ? 'Shadowfax' : provider === 'shiprocket' ? 'Shiprocket' : provider || fallback
+  isDeliveryOneValue(provider) ? 'Delhivery' : provider === 'shadowfax' ? 'Shadowfax' : provider === 'shiprocket' ? 'Carrier Network' : provider || fallback

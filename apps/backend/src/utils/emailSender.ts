@@ -4,6 +4,7 @@ import fs from 'fs'
 import nodemailer from 'nodemailer'
 import path from 'path'
 import sgMail from '@sendgrid/mail'
+import { publicCourierName } from './carrierBranding'
 
 // Load correct .env based on NODE_ENV
 const resolveRuntimeEnv = () =>
@@ -984,13 +985,13 @@ export const buildShipmentStatusEmailContent = (opts: {
   const orderPlacedOn = formatDisplayDateTime(orderRecord.created_at as string | Date | null | undefined)
   const orderPlacedOnFallback = formatDisplayDate(orderRecord.order_date as string | Date | null | undefined)
   const orderPlacedValue = firstText(orderPlacedOn, orderPlacedOnFallback)
-  const courierName = firstText(
+  const courierName = orderRecord.integration_type === 'shiprocket' ? publicCourierName(orderRecord) : firstText(
     orderRecord.courier_partner,
     orderRecord.courier_name,
     orderRecord.integration_type,
     'Courier',
   )
-  const introPartnerName = firstText(
+  const introPartnerName = orderRecord.integration_type === 'shiprocket' ? courierName : firstText(
     orderRecord.service_type,
     orderRecord.partner_name,
     orderRecord.logistics_partner,

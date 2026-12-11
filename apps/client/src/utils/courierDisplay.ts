@@ -1,4 +1,5 @@
 import { courierLogos, defaultLogo, deliveryOneLogo } from './constants'
+import { isIndiaPostCourier, publicCourierName } from './carrierBranding'
 
 type CourierLike =
   | string
@@ -7,6 +8,7 @@ type CourierLike =
   | {
       name?: string | null
       courier_name?: string | null
+      courier_partner?: string | null
       id?: string | number | null
       courier_id?: string | number | null
       courierId?: string | number | null
@@ -112,14 +114,14 @@ const getDeliveryOneDisplayName = (courier: CourierLike) => {
 }
 
 export const getCourierDisplayName = (courier: CourierLike, fallback = 'Unknown Courier') => {
-  if (courier && typeof courier !== 'string' && (courier.serviceProvider || courier.service_provider || courier.integration_type) === 'shiprocket') return `${courier.name || courier.courier_name || fallback} (Shiprocket)`
+  if (isIndiaPostCourier(courier) || (courier && typeof courier !== 'string' && (courier.serviceProvider || courier.service_provider || courier.integration_type) === 'shiprocket')) return publicCourierName(courier, fallback)
   const values = getCourierValues(courier)
   if (values.some(isDeliveryOneValue)) return getDeliveryOneDisplayName(courier)
-  if (typeof courier === 'string') return courier || fallback
-  return courier?.displayName || courier?.courier_name || courier?.name || fallback
+  return publicCourierName(courier, fallback)
 }
 
 export const getCourierLogo = (courier: CourierLike, fallback = defaultLogo) => {
+  if (isIndiaPostCourier(courier) || getCourierDisplayName(courier) === 'INDIAPOST BUSINESS') return '/logo/integrations/india-post.png'
   const values = getCourierValues(courier)
   if (values.some(isDeliveryOneValue)) {
     const displayName = getDeliveryOneDisplayName(courier)

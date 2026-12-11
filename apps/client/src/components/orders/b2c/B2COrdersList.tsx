@@ -58,6 +58,7 @@ import type { B2COrder } from '../../../types/generic.types'
 import {
   B2C_COURIER_FILTER_OPTIONS_BY_NAME,
 } from '../../../utils/courierDisplay'
+import { getCourierDisplayName } from '../../../utils/courierDisplay'
 import { downloadClientOrdersCsv } from '../../../utils/orderCsvExport'
 import { FilterBar, type FilterField } from '../../FilterBar'
 import { toast } from '../../UI/Toast'
@@ -1125,7 +1126,7 @@ const B2COrdersList = () => {
       name: 'courier',
       label: 'Courier',
       type: 'select',
-      options: [...B2C_COURIER_FILTER_OPTIONS_BY_NAME, ...(courierCatalog || []).filter((c:any) => c.serviceProvider === 'shiprocket').map((c:any) => ({ label: `${c.name} (Shiprocket)`, value: c.name }))],
+      options: [...B2C_COURIER_FILTER_OPTIONS_BY_NAME, ...(courierCatalog || []).filter((c:any) => c.serviceProvider === 'shiprocket').map((c:any) => ({ label: getCourierDisplayName(c), value: c.name }))],
       isAdvanced: true,
     },
     {

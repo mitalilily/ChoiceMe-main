@@ -4,6 +4,8 @@ import PdfPrinter from 'pdfmake'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import sharp from 'sharp'
+import { readFileSync } from 'node:fs'
+import { isIndiaPostCourier, publicCourierName } from '../../utils/carrierBranding'
 import { db } from '../client'
 import { b2b_orders } from '../schema/b2bOrders'
 import { b2c_orders } from '../schema/b2cOrders'
@@ -507,7 +509,12 @@ export const buildShipmentLabelPdfBuffer = async (params: ShipmentLabelPdfParams
     .filter(Boolean)
     .join(' x ')
   const weight = normalizeText(order?.package_weight ?? order?.weight, '')
-  const providerLabel = resolveProviderKey(order) === 'delhivery' ? 'DELHIVERY' : 'DELIVERYONE'
+  const providerLabel = String(order?.integration_type).toLowerCase() === 'shiprocket'
+    ? publicCourierName(order)
+    : resolveProviderKey(order) === 'delhivery' ? 'DELHIVERY' : 'DELIVERYONE'
+  const indiaPostLogo = isIndiaPostCourier(order) || providerLabel === 'INDIAPOST BUSINESS'
+    ? `data:image/png;base64,${readFileSync(path.join(__dirname, '../../assets/india-post.png')).toString('base64')}`
+    : null
   const itemTotal = normalizedItems.reduce((sum, item) => sum + Math.max(0, item.lineTotal), 0)
   const totalAmount = resolveCustomerFacingTotal(order, itemTotal)
   const amountRows = buildLabelAmountRows(order, itemTotal, totalAmount)
@@ -632,6 +639,7 @@ export const buildShipmentLabelPdfBuffer = async (params: ShipmentLabelPdfParams
           {
             width: '*',
             stack: [
+              ...(indiaPostLogo ? [{ image: indiaPostLogo, fit: [28, 28], margin: [0, 0, 0, 2] }] : []),
               { text: `Courier: ${providerLabel}`, fontSize: 9.2, bold: true, color: '#111111' },
               {
                 text: `Mode: ${resolveShippingModeLabel(order) || '-'}`,
