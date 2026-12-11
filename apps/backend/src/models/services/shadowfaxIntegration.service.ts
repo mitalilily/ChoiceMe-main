@@ -5,6 +5,7 @@ import { db, pool } from '../client'
 import { courierCredentials } from '../schema/courierCredentials'
 import { ShadowfaxConfig, ShadowfaxDirection, ShadowfaxError, ShadowfaxService, SHADOWFAX_BASES, shadowfaxBase } from './couriers/shadowfax.service'
 import { shadowfaxWebhookBasicCredentials } from './couriers/shadowfaxWebhook'
+import { resolveShadowfaxOrderReference } from './couriers/shadowfaxOrderReference'
 
 export const shadowfaxEnabled = () => process.env.SHADOWFAX_ENABLED === 'true'
 
@@ -41,10 +42,12 @@ export async function getShadowfaxService(liveBooking = false) {
 
 /** Durable reservation survives PM2 restarts and the carrier's 30-minute retry window. */
 export async function placeShadowfaxBooking(service: ShadowfaxService, sellerId: string, direction: ShadowfaxDirection, payload: Record<string, any>, storage: { query: (...args: any[]) => Promise<any> } = pool) {
-  const key = payload.order_details.client_order_id
+  const key = await resolveShadowfaxOrderReference(storage, service.base, sellerId, payload.order_details.client_order_id)
+  // Do not mutate the original request; retries must resolve from the same local order number.
+  const bookingPayload = { ...payload, order_details: { ...payload.order_details, client_order_id: key } }
   // Credential rotation must NOT invalidate booking idempotency.
   const account = createHash('sha256').update(service.base).digest('hex')
-  const hash = createHash('sha256').update(JSON.stringify(payload)).digest('hex')
+  const hash = createHash('sha256').update(JSON.stringify(bookingPayload)).digest('hex')
   const reservation = await storage.query(`INSERT INTO choicemee_shadowfax_bookings
     (account_key, client_order_id, seller_id, direction, payload_hash, state)
     VALUES ($1,$2,$3,$4,$5,'pending') ON CONFLICT DO NOTHING RETURNING client_order_id`, [account, key, sellerId, direction, hash])
@@ -55,7 +58,7 @@ export async function placeShadowfaxBooking(service: ShadowfaxService, sellerId:
     throw new ShadowfaxError('Previous Shadowfax booking is pending or uncertain. Reconcile it before retrying; automatic rebooking is blocked.', 409)
   }
   try {
-    const result = await service.placeOrder(direction, payload)
+    const result = await service.placeOrder(direction, bookingPayload)
     // Store only operational identifiers, not full remote PII or request credentials.
     const summary = { awb_number: result.data.awb_number, id: result.data.id, sort_code: result.data.sort_code, status: result.data.status }
     await storage.query(`UPDATE choicemee_shadowfax_bookings SET state='confirmed', response=$3, updated_at=now()

@@ -368,6 +368,9 @@ const resolveProviderKey = (order: any) => {
   const integration = String(order?.integration_type ?? '').trim().toLowerCase()
   const courierPartner = String(order?.courier_partner ?? '').trim().toLowerCase()
 
+  // An explicit provider always wins over legacy metadata or a generic shipment ID.
+  if (['shadowfax', 'shiprocket', 'delhivery', 'deliveryone', 'xpressbees', 'ekart'].includes(integration)) return integration
+  if (courierPartner.includes('shadowfax')) return 'shadowfax'
   if (order?.delhivery_label_meta) return 'delhivery'
   if (order?.deliveryone_label_meta) return 'deliveryone'
   if (integration === 'delhivery' || courierPartner.includes('delhivery')) return 'delhivery'
@@ -509,9 +512,12 @@ export const buildShipmentLabelPdfBuffer = async (params: ShipmentLabelPdfParams
     .filter(Boolean)
     .join(' x ')
   const weight = normalizeText(order?.package_weight ?? order?.weight, '')
-  const providerLabel = String(order?.integration_type).toLowerCase() === 'shiprocket'
-    ? publicCourierName(order)
-    : resolveProviderKey(order) === 'delhivery' ? 'DELHIVERY' : 'DELIVERYONE'
+  const providerKey = resolveProviderKey(order)
+  const providerLabel = providerKey === 'shadowfax' ? 'Shadowfax'
+    : providerKey === 'shiprocket' ? publicCourierName(order)
+    : providerKey === 'delhivery' ? 'DELHIVERY'
+    : providerKey === 'deliveryone' ? 'DELIVERYONE'
+    : publicCourierName(order)
   const indiaPostLogo = isIndiaPostCourier(order) || providerLabel === 'INDIAPOST BUSINESS'
     ? `data:image/png;base64,${readFileSync(path.join(__dirname, '../../assets/india-post.png')).toString('base64')}`
     : null

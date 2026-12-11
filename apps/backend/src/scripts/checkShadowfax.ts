@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { ShadowfaxService, ShadowfaxError, shadowfaxBase, validateShadowfaxOrder } from '../models/services/couriers/shadowfax.service'
-import { buildShadowfaxPayload, normalizeShadowfaxTracking, shadowfaxOrderId, shadowfaxStatus, shadowfaxWeightKg } from '../models/services/couriers/shadowfaxPayload'
+import { buildShadowfaxPayload, legacyShadowfaxOrderId, normalizeShadowfaxTracking, shadowfaxOrderId, shadowfaxStatus, shadowfaxWeightKg } from '../models/services/couriers/shadowfaxPayload'
 import { getShadowfaxService, placeShadowfaxBooking, shadowfaxBookingLockPool } from '../models/services/shadowfaxIntegration.service'
 import { pool } from '../models/client'
 import { shadowfaxProductionTokenValues } from '../models/services/couriers/shadowfaxCredentials'
@@ -46,8 +46,11 @@ async function main() {
     assert.equal(shadowfaxBase(), 'https://dale.staging.shadowfax.in/api')
     for (const url of ['http://dale.shadowfax.in/api', 'https://attacker.example/api', 'https://dale.shadowfax.in/api@attacker.example']) assert.throws(() => shadowfaxBase(url))
   })
-  await check('seller-scoped stable order IDs and warehouse phone', () => {
-    assert.notEqual(shadowfaxOrderId('a', '1'), shadowfaxOrderId('b', '1'))
+  await check('readable order IDs, legacy identity preservation and warehouse phone', () => {
+    assert.equal(shadowfaxOrderId('a', 'ORD-123'), 'ORD-123')
+    assert.notEqual(legacyShadowfaxOrderId('a', '1'), legacyShadowfaxOrderId('b', '1'))
+    assert.equal(payload.order_details.client_order_id, 'TEST-001')
+    assert.throws(() => shadowfaxOrderId('a', 'bad\nreference'))
     assert.equal(payload.pickup_details?.contact, '9888888888')
     assert.equal(payload.order_details.actual_weight, 0.5)
     assert.equal(shadowfaxWeightKg(500), 0.5)
@@ -188,10 +191,17 @@ async function main() {
   await check('durable reservation replay, credential rotation and uncertain retry protection', async () => {
     let row: any = null
     let bookings = 0
+    const references = new Map<string, string>()
     const storage = { query: async (sql: string, args: any[]) => {
+      if (sql.includes('choicemee_shadowfax_order_references')) {
+        const logical = `${args[0]}:${args[1]}:${args[2]}`
+        if (sql.startsWith('INSERT')) references.set(logical, args[3])
+        return { rows: references.has(logical) ? [{ client_order_id: references.get(logical) }] : [] }
+      }
+      if (sql.includes('SELECT client_order_id FROM choicemee_shadowfax_bookings')) return { rows: row?.client_order_id === args[1] ? [row] : [] }
       if (sql.startsWith('INSERT')) {
         if (row) return { rowCount: 0 }
-        row = { seller_id: args[2], payload_hash: args[4], state: 'pending' }
+        row = { client_order_id: args[1], seller_id: args[2], payload_hash: args[4], state: 'pending' }
         return { rowCount: 1 }
       }
       if (sql.startsWith('SELECT')) return { rows: [row] }

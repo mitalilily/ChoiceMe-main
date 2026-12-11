@@ -42,6 +42,16 @@ CREATE TABLE IF NOT EXISTS choicemee_shadowfax_tracking_polls (
   order_id uuid PRIMARY KEY,
   last_attempt_at timestamptz NOT NULL DEFAULT now()
 );
+-- Preserve readable carrier references without colliding across sellers or changing accepted bookings.
+CREATE TABLE IF NOT EXISTS choicemee_shadowfax_order_references (
+  account_key text NOT NULL,
+  seller_id uuid NOT NULL,
+  order_number text NOT NULL,
+  client_order_id text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (account_key,seller_id,order_number),
+  UNIQUE (account_key,client_order_id)
+);
 -- A disabled catalog entry is not a usable shipping option. No rate cards are invented.
 INSERT INTO couriers (id, name, "serviceProvider", "isEnabled", business_type)
 VALUES (101, 'Shadowfax', 'shadowfax', false, '["b2c"]'::jsonb)

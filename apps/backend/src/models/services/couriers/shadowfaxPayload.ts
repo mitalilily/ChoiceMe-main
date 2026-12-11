@@ -2,8 +2,17 @@ import { createHash } from 'crypto'
 import type { ShipmentParams } from '../shiprocket.service'
 import { ShadowfaxDirection, ShadowfaxError, validateShadowfaxOrder } from './shadowfax.service'
 
-export const shadowfaxOrderId = (sellerId: string, orderNumber: string) =>
+export const legacyShadowfaxOrderId = (sellerId: string, orderNumber: string) =>
   `CM-${createHash('sha256').update(`${sellerId}:${orderNumber}`).digest('hex').slice(0, 48)}`
+
+/** Readable proposal. Durable account-wide collision/legacy protection is applied before booking. */
+export function shadowfaxOrderId(_sellerId: string, orderNumber: string) {
+  const reference = String(orderNumber || '').trim()
+  if (!reference || reference.length > 100 || /[\x00-\x1f\x7f]/.test(reference)) {
+    throw new ShadowfaxError('A readable order number of 1–100 characters is required.', 400)
+  }
+  return reference
+}
 
 /** Mirrors the existing booking weight convention: <=50 is kg, >50 is grams. */
 export function shadowfaxWeightKg(value: unknown) {
