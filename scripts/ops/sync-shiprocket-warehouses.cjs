@@ -5,7 +5,7 @@ const { syncAllShiprocketWarehouses, shiprocketWarehouseStatus, shiprocketWareho
 const { pool } = require(path.join(backend, 'dist/models/client'))
 const { shiprocketBookingLockPool } = require(path.join(backend, 'dist/models/services/shiprocketIntegration.service'))
 ;(async () => {
-  if (process.argv.includes('--apply')) console.log('SYNC', JSON.stringify(await syncAllShiprocketWarehouses(500)))
+  if (process.argv.includes('--apply')) console.log('SYNC', JSON.stringify(await syncAllShiprocketWarehouses(500, process.argv.includes('--recheck-invalid'))))
   const status = await shiprocketWarehouseStatus()
   console.log('STATUS', JSON.stringify({ total: status.total, counts: status.counts }))
   for (const row of status.warehouses.filter(row => row.state !== 'confirmed')) console.log('NEEDS_ATTENTION', JSON.stringify(row))

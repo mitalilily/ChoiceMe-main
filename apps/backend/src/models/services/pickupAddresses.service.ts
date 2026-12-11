@@ -6,7 +6,7 @@ import { addresses, pickupAddresses } from '../schema/pickupAddresses'
 import { DelhiveryService } from './couriers/delhivery.service'
 import { DeliveryOneService } from './couriers/deliveryone.service'
 import { EkartService } from './couriers/ekart.service'
-import { scheduleShiprocketWarehouseSync } from './shiprocketWarehouse.service'
+import { scheduleShiprocketWarehouseSync, shiprocketWarehouseStatus } from './shiprocketWarehouse.service'
 
 function parseCoordinate(value: string | null | undefined, fallback: number) {
   const parsed = Number(value)
@@ -312,7 +312,7 @@ export async function createPickupAddressService(data: CreatePickupDto, userId: 
     return created
   })
   scheduleShiprocketWarehouseSync(saved.id, userId)
-  return saved
+  return { ...saved, carrierSync: { state: 'pending' } }
 }
 /**
  * Update Pickup + optional RTO
@@ -559,7 +559,7 @@ export async function updatePickupAddressService(
       return pickup
     })
     scheduleShiprocketWarehouseSync(saved.id, userId)
-    return saved
+    return { ...saved, carrierSync: { state: 'pending' } }
   } catch (error) {
     console.error('❌ Failed to update pickup address:', error)
     throw new Error('Failed to update pickup address')
@@ -678,6 +678,22 @@ export async function getPickupAddressesService(
     .limit(limit)
     .offset(offset)
 
-  return { data: data as unknown as HydratedPickupAddress[], totalCount }
+  // Report registration separately from local persistence. Do not expose the
+  // carrier's account-wide identity, other sellers, or raw vendor responses.
+  let hydrated = data as unknown as HydratedPickupAddress[]
+  if (data.length) {
+    try {
+      const status = await shiprocketWarehouseStatus(userId, data.map(row => row.pickupId))
+      const byId = new Map(status.warehouses.map(row => [row.warehouse_id, row]))
+      hydrated = hydrated.map(row => {
+        const sync = byId.get(row.pickupId)
+        return { ...row, carrierSync: { state: sync?.state || 'pending', message: sync?.state === 'pending' ? null : sync?.last_error || null } }
+      })
+    } catch {
+      hydrated = hydrated.map(row => ({ ...row, carrierSync: { state: 'unavailable' } }))
+      console.warn('[Carrier] Warehouse registration status unavailable; saved addresses remain accessible.')
+    }
+  }
+  return { data: hydrated, totalCount }
 }
 

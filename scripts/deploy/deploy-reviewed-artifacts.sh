@@ -78,6 +78,7 @@ if [ -f "$STAGE/backend/migration_add_shadowfax.sql" ]; then
 fi
 if [ -f "$STAGE/backend/migration_add_shiprocket.sql" ]; then
   node -e "const fs=require('fs');const {pool}=require('./dist/models/client');pool.query(fs.readFileSync('./migration_add_shiprocket.sql','utf8')).then(()=>{void pool.end();setTimeout(()=>process.exit(0),250)}).catch(()=>{console.error('Shiprocket additive migration failed');process.exit(1)})"
+  node "$SOURCE/scripts/ops/verify-shiprocket-warehouse-storage.cjs"
 fi
 pm2 start "$SOURCE/scripts/deploy/candidate-api.cjs" --name choicemee-candidate --time --kill-timeout 240000
 wait_health 5013

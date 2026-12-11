@@ -40,6 +40,7 @@ for(const mod of carriers)for(const value of Object.values(mod))if(typeof value=
     return {data:{shipping_address:carrierRows}}
   }}
   client.pool.query=async(sql,args)=>{
+    if(sql.startsWith('SELECT pickup_location,remote_id'))return {rows:[]}
     if(sql.startsWith('SELECT p.id FROM pickup_addresses')||sql.startsWith('SELECT warehouse_id FROM choicemee_shiprocket_warehouses'))return {rows:[]}
     assert.ok(sql.includes('p."userId"=$1'),'seller scope is required')
     return {rows:args[0]===seller?[{...bookingAddress,warehouse_id:id,seller_id:seller,owner_email:'seller@example.test'}]:[]}
@@ -53,9 +54,9 @@ for(const mod of carriers)for(const value of Object.values(mod))if(typeof value=
   carrierRows=[{...payload,id:123,address:'Wrong address'},{...legacy,id:456}]
   assert.equal(await warehouse.resolveShiprocketBookingPickup(carrier,{pickup_location_id:id},seller,'seller@example.test'),legacy.pickup_location)
   bookingAddress={...address,contactPhone:'9123456789'}
-  await assert.rejects(warehouse.resolveShiprocketBookingPickup(carrier,{pickup_location_id:id},seller,'seller@example.test'),error=>error.statusCode===409)
+  assert.equal(await warehouse.verifiedShiprocketWarehousePickup(carrier,client.pool,'account',seller,id,id,buildShiprocketWarehousePayload(seller,id,bookingAddress,'seller@example.test'),carrierRows,buildShiprocketWarehousePayload(seller,id,bookingAddress,'seller@example.test',true)),undefined)
   bookingAddress={...address,latitude:'28.6',longitude:'77.2'}
-  await assert.rejects(warehouse.resolveShiprocketBookingPickup(carrier,{pickup_location_id:id},seller,'seller@example.test'),error=>error.statusCode===409)
+  assert.equal(await warehouse.verifiedShiprocketWarehousePickup(carrier,client.pool,'account',seller,id,id,buildShiprocketWarehousePayload(seller,id,bookingAddress,'seller@example.test'),carrierRows,buildShiprocketWarehousePayload(seller,id,bookingAddress,'seller@example.test',true)),undefined)
   console.log('PASS real-name migration preserves a matching working legacy pickup; edited address/contact/GPS never falls back to an old origin (offline)')
 })().then(()=>finish(0)).catch(error=>{console.error(error);finish(1)})
 function finish(code){

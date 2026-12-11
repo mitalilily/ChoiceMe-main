@@ -15,6 +15,25 @@ export type ShiprocketPickupPayload = {
 export const shiprocketWarehouseReference = (seller: string, warehouse: string, payload: ShiprocketPickupPayload) =>
   `WH${createHash('sha256').update(JSON.stringify([seller, warehouse, payload])).digest('hex').slice(0, 40)}`
 
+/** Account-wide carrier namespace; never replace the seller's saved/display name. */
+export const isolatedShiprocketPickup = (seller: string, warehouse: string, payload: ShiprocketPickupPayload): ShiprocketPickupPayload => ({
+  ...payload,
+  pickup_location: `CM-${createHash('sha256').update(JSON.stringify(['warehouse-v3', seller, warehouse, payload])).digest('hex').slice(0, 32)}`,
+})
+
+/** Complete genuine postal address for unnumbered streets/localities. Never
+ * invent a premise number or treat the PIN as one. The structured fields remain.
+ * Keep the saved PIN in line 1 when the carrier's 80-character split is needed. */
+export function postalShiprocketPickup(payload: ShiprocketPickupPayload): ShiprocketPickupPayload {
+  if (/[0-9]/.test(payload.address)) return payload
+  const full = [payload.address + payload.address_2, payload.city, payload.state, payload.pin_code].map(clean).filter(Boolean).join(', ')
+  const chars = Array.from(full)
+  if (chars.length <= 80) return { ...payload, address: full, address_2: '' }
+  const withoutPin = Array.from(full.slice(0, -(payload.pin_code.length + 2)))
+  const first = 80 - payload.pin_code.length - 2
+  return { ...payload, address: `${withoutPin.slice(0, first).join('')}, ${payload.pin_code}`, address_2: withoutPin.slice(first).join('') }
+}
+
 /** Only real address/contact data; never pad short streets or invent a seller email. */
 export function buildShiprocketWarehousePayload(seller: string, warehouse: string, row: any, ownerEmail: string, legacy = false): ShiprocketPickupPayload {
   const seen = new Set<string>()
@@ -24,6 +43,12 @@ export function buildShiprocketWarehousePayload(seller: string, warehouse: strin
       seen.add(part.toLowerCase()); return true
     }).join(', ')
   const chars = Array.from(street)
+  // Keep an explicitly supplied premise identifier in address line 1, even when
+  // the seller entered it at the end of a long street. Move real text only.
+  const premise = street.match(/\b(?:house|flat|shop|plot|road|building|door)\s*(?:(?:no\.?|number|#)\s*)?[\p{L}-]*\d[\p{L}\d\/-]*/iu)
+  const movePremise = !/[0-9]/.test(chars.slice(0, 80).join('')) && premise && !/\d{7}/.test(premise[0]) && (premise.index || 0) >= 80
+  const carrierStreet = movePremise ? `${premise[0]}, ${street.slice(0, premise.index)}${street.slice((premise.index || 0) + premise[0].length)}`.trim() : street
+  const carrierChars = Array.from(carrierStreet)
   const nickname = clean(row.addressNickname || row.warehouse_name)
   const suppliedName = clean(row.contactName ?? row.name ?? row.warehouse_name)
   const payload = {
@@ -32,27 +57,31 @@ export function buildShiprocketWarehousePayload(seller: string, warehouse: strin
     name: !legacy && !/\p{L}/u.test(suppliedName) && /\p{L}/u.test(nickname) ? nickname : suppliedName,
     email: clean(row.contactEmail || row.email || ownerEmail).toLowerCase(),
     phone: shiprocketPhone(row.contactPhone ?? row.phone),
-    address: chars.slice(0, 80).join(''), address_2: chars.slice(80).join(''),
+    address: carrierChars.slice(0, 80).join(''), address_2: carrierChars.slice(80).join(''),
     city: clean(row.city), state: clean(row.state), country: 'India', pin_code: clean(row.pincode),
   }
   const invalid = [
     !payload.name && 'name', !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payload.email) && 'email',
-    !/^[6-9]\d{9}$/.test(payload.phone) && 'phone', chars.length < 10 && 'address',
+    !/^[6-9]\d{9}$/.test(payload.phone) && 'phone', chars.length < 3 && 'address',
     !payload.city && 'city', !payload.state && 'state', !/^[1-9]\d{5}$/.test(payload.pin_code) && 'pin_code',
     !['', 'india', 'in', 'ind'].includes(clean(row.country).toLowerCase()) && 'country',
   ].filter(Boolean)
   if (invalid.length) throw new ShiprocketError(`Warehouse needs valid fields: ${invalid.join(', ')}.`, 422)
   // Historic references remain resolvable for existing booked shipments/fallbacks.
-  const hash = createHash('sha256').update(JSON.stringify([seller, warehouse, payload])).digest('hex')
-  if (legacy) return { pickup_location: `CM${hash.slice(0, 30)}`, ...payload }
-  if (!nickname || Array.from(nickname).length > 36) throw new ShiprocketError('A real warehouse name of 1–36 characters is required. No generated suffix will be added.', 422)
+  // Legacy identity must stay byte-for-byte compatible with the old line split.
+  const legacyPayload = { ...payload, address: chars.slice(0, 80).join(''), address_2: chars.slice(80).join('') }
+  const hash = createHash('sha256').update(JSON.stringify([seller, warehouse, legacyPayload])).digest('hex')
+  if (legacy) return { pickup_location: `CM${hash.slice(0, 30)}`, ...legacyPayload }
+  if (!nickname) throw new ShiprocketError('A real warehouse name is required.', 422)
+  // Long real display names remain intact locally; use the carrier namespace
+  // instead of truncating names or rejecting otherwise valid warehouses.
   const result: ShiprocketPickupPayload = { pickup_location: nickname, ...payload }
   // Use only the supplied coordinate pair; never fabricate a map pin from the pincode.
   const lat = Number(row.latitude), long = Number(row.longitude)
   if (row.latitude != null && row.longitude != null && Number.isFinite(lat) && Number.isFinite(long) && lat !== 0 && long !== 0 && Math.abs(lat) <= 90 && Math.abs(long) <= 180) {
     result.lat = lat; result.long = long
   }
-  return result
+  return Array.from(nickname).length > 36 ? isolatedShiprocketPickup(seller, warehouse, result) : result
 }
 
 export function shiprocketPickupRows(result: any): any[] {
@@ -67,6 +96,14 @@ export function matchShiprocketPickup(payload: ShiprocketPickupPayload, remote: 
     same(payload.address, remote.address) && same(payload.address_2, remote.address_2) && same(payload.city, remote.city) &&
     same(payload.state, remote.state) && same(payload.country, remote.country) && payload.pin_code === clean(remote.pin_code) &&
     (payload.lat == null || (remote.lat != null && remote.long != null && Math.abs(payload.lat - Number(remote.lat)) < 0.00001 && Math.abs(payload.long! - Number(remote.long)) < 0.00001))
+}
+
+/** Accept only an exact saved street or its deterministic complete-postal form. */
+export function matchedShiprocketPickupVersion(payload: ShiprocketPickupPayload, remote: any): ShiprocketPickupPayload | undefined {
+  const base = { ...payload, pickup_location: remote.pickup_location }
+  if (matchShiprocketPickup(base, remote)) return base
+  const postal = postalShiprocketPickup(base)
+  return matchShiprocketPickup(postal, remote) ? postal : undefined
 }
 
 export function confirmedShiprocketPickup(payload: ShiprocketPickupPayload, result: any) {

@@ -16,6 +16,41 @@ International, hyperlocal, exchange, KYC/bank, catalog/channel/inventory, financ
 
 ## Automatic warehouse registration and edits
 
+### 11 December: seller-isolated pickup versions
+
+Same-name warehouses no longer block each other. Verified current mappings remain
+usable without the bulk-sync lock. A collision or an edited physical/contact/GPS
+version uses a deterministic 35-character carrier reference scoped to the seller,
+warehouse and full payload. The real nickname/address stays unchanged in ChoiceMee;
+the technical reference may be visible in Shiprocket. No existing carrier pickup
+or booked shipment is edited/deleted. Bookings resolve the verified mapping rather
+than assuming that the carrier pickup name equals the local nickname. A matching
+legacy origin remains usable only while all its saved physical/contact fields match.
+
+Pending/uncertain operation journals still block blind POST retries, including if a
+name collision appeared after a timeout. Every successful registration requires a
+carrier ID plus exact read-back. Carrier references are versioned on edits; this is
+not an unsupported in-place warehouse-edit API. Local save responses include pending
+carrierSync state; seller-scoped address lists separately report registration state
+and sanitized errors. A failure to read sync status never hides saved addresses.
+
+An explicitly supplied premise identifier beyond the first 80 characters moves to
+line 1 without inventing data. Phone numbers are not treated as premise identifiers;
+legacy hashes retain the original line split. For unnumbered streets/localities the
+carrier receives the complete genuine postal address (saved street, city, state and
+actual PIN), with the PIN retained in line 1 on long addresses. This is not a fake
+house number: structured city/state/PIN and the local address remain unchanged. A
+live previously-rejected warehouse was accepted with exact read-back using this
+format. Existing exact street-only registrations continue working. Short but real
+localities can meet the carrier's address-length requirement through the complete
+postal form; blank or fewer-than-three-character streets still fail validation.
+Unchanged invalid versions are not hammered every cycle;
+an operator can run the backed-up `reconcile-shiprocket-warehouses.cjs --apply` once
+with CHOICEMEE_WAREHOUSE_BACKUP set to a new private absolute file path to revalidate
+all remaining records. It reports partial completion honestly. The earlier
+real-name-only collision-blocking policy described below is superseded by this
+seller-isolated mapping policy.
+
 All saved seller pickup warehouses (not just the first page) reconcile every three minutes, up to 20 pending versions per cycle. Create/edit service hooks also attempt sync **after commit**. Shiprocket downtime does not roll back a saved local warehouse. Account-wide synchronization is serialized with a separate bounded PostgreSQL connection; it does not consume the order-lock pool. Seller ownership is verified when resolving a booking's saved warehouse. Phone numbers are normalized to Indian ten-digit mobiles, warehouse contact/email wins, owner email is used only when the warehouse email is absent, and real street/second-line/landmark data is preserved across the 80-character primary street limit.
 
 The documented public pickup-address APIs are GET `/settings/company/pickup` and POST `/settings/company/addpickup`. There is **no documented endpoint for editing an existing warehouse record** in the official collection. PATCH `/orders/address/pickup` changes the pickup selected by existing orders, not a warehouse address; it is not used for this migration. Visible carrier pickup names now use only the real saved warehouse nickname, with no generated prefix, suffix, punctuation stripping or silent truncation (maximum 36 characters). Seller/warehouse/content identities remain private journal references. Duplicate real names, remote locations with different details and cross-warehouse mappings are blocked, not guessed or merged.
@@ -26,7 +61,7 @@ Registrations require explicit success plus a carrier pickup ID/code, followed b
 
 On 5 December a production attempt using the documented vendor-address fields and a saved GPS pair still received Shiprocket's premise-number rejection. Vendor/GPS support is not asserted to waive that validation. Read-only audits use `--allow-blocked` to explicitly report accepted and rejected/collision cases; a partial backfill is never labelled complete.
 
-Live Shiprocket validation also rejects some locality-only pickup addresses with `Address line 1 should have House no / Flat no / Road no.` The API sometimes encodes this field error as JSON inside `message`. The adapter converts this known error into safe, actionable guidance, records the version as invalid, and waits for an actual address edit before the periodic worker retries. Do not invent premise numbers or append postal digits solely to bypass this requirement. A complete backfill cannot be claimed for carrier-rejected addresses until sellers supply the required real details.
+Earlier street-only payloads received `Address line 1 should have House no / Flat no / Road no.` The API sometimes encodes this field error as JSON inside `message`. The current complete-postal formatting described above uses real saved fields and has been live-verified; it never fabricates a premise. Any remaining carrier rejection stays invalid with sanitized guidance, not a false success. A complete backfill is claimed only after every saved warehouse passes authenticated carrier read-back.
 
 Administrator-only GET `/api/admin/couriers/shiprocket/warehouses/status` reports IDs, states and sanitized errors; POST `/warehouses/sync` processes up to ten pending versions (repeat as needed). The server CLI `node scripts/ops/sync-shiprocket-warehouses.cjs --apply` performs an explicit resumable full backfill, while omitting `--apply` reports local status only. The periodic sweep provides recovery if a post-commit hook is interrupted. It preserves rate cards, wallets, orders, other couriers and the database connection configuration.
 

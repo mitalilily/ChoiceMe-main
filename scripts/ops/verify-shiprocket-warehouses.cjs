@@ -5,7 +5,7 @@ const load=name=>require(path.join(backend,`dist/${name}`))
 const {pool}=load('models/client')
 const {getShiprocketService,shiprocketBookingLockPool}=load('models/services/shiprocketIntegration.service')
 const {shiprocketWarehousePool,shiprocketWarehouseStatus}=load('models/services/shiprocketWarehouse.service')
-const {buildShiprocketWarehousePayload,matchShiprocketPickup,shiprocketPickupRows}=load('models/services/couriers/shiprocketWarehousePayload')
+const {buildShiprocketWarehousePayload,matchedShiprocketPickupVersion,shiprocketPickupRows}=load('models/services/couriers/shiprocketWarehousePayload')
 ;(async()=>{
   const service=await getShiprocketService()
   const remote=shiprocketPickupRows(await service.invoke('pickup-addresses-get-all-pickup-locations'))
@@ -23,12 +23,13 @@ const {buildShiprocketWarehousePayload,matchShiprocketPickup,shiprocketPickupRow
     let payload
     try{payload=buildShiprocketWarehousePayload(row.seller_id,row.warehouse_id,row,row.owner_email)}
     catch(error){if((allowInvalid||allowBlocked)&&state?.state==='invalid'){assert.ok(state.last_error);invalid++;continue}throw error}
-    const matches=remote.filter(location=>location.pickup_location===payload.pickup_location)
+    const expected={...payload,pickup_location:state?.pickup_location||payload.pickup_location}
+    const matches=remote.filter(location=>location.pickup_location===expected.pickup_location)
     if((allowInvalid||allowBlocked)&&state?.state==='invalid'&&matches.length===0){assert.ok(state.last_error,'invalid version needs an actionable error');invalid++;continue}
     if(allowBlocked&&['uncertain','failed','invalid'].includes(state?.state)){assert.ok(state.last_error,'blocked version needs an actionable error');blocked++;continue}
     assert.equal(matches.length,1,`expected one remote location for warehouse ${row.warehouse_id}`)
-    assert.ok(matchShiprocketPickup(payload,matches[0]),`remote fields differ for warehouse ${row.warehouse_id}`)
-    assert.ok(!names.has(payload.pickup_location),'duplicate canonical name');names.add(payload.pickup_location)
+    assert.ok(matchedShiprocketPickupVersion(expected,matches[0]),`remote fields differ for warehouse ${row.warehouse_id}`)
+    assert.ok(!names.has(expected.pickup_location),'duplicate carrier pickup reference');names.add(expected.pickup_location)
     assert.ok(!ids.has(String(matches[0].id)),'remote ID shared between seller warehouses');ids.add(String(matches[0].id))
     assert.equal(state?.state,'confirmed')
   }
