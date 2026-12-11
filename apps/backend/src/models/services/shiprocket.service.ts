@@ -4863,13 +4863,9 @@ const createB2CShipmentServiceImpl = async (
         courier_name: 'Shadowfax', courier_id: SHADOWFAX_COURIER_ID,
         courier_cost: providerCourierCost, sort_code: providerSortCode,
       }
-      if (!isReverseShipment) {
-        // Label failure must never turn an accepted booking into a rebooking attempt.
-        try {
-          const label = await shadowfax.label(result.awb_number)
-          shipmentMeta.label = label?.data?.label_url
-        } catch { console.warn('[Shadowfax] Booking accepted; carrier label can be regenerated later.') }
-      }
+      // Generate the normal seller-configured ChoiceMee PDF below, after local order persistence.
+      // Carrier label URLs may be returned before the remote file exists; never publish them as ready.
+      // The carrier-label API remains available through the authenticated operator tools.
     } else if (integrationType === 'delhivery') {
       console.log(
         isReverseShipment
@@ -5725,7 +5721,7 @@ const createB2CShipmentServiceImpl = async (
       }
 
       // 🧾 Download CourierCart label URL and save to R2, or generate platform label
-      if (integrationType === 'shiprocket') {
+      if (integrationType === 'shiprocket' || integrationType === 'shadowfax') {
         // This is document generation only: never retry an accepted carrier booking.
         try {
           const key = await generateLabelForOrder(newOrder, userId, tx)
